@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+name: Authorised MM behavior
+on:
+  pull_request:
+  push:
+    branches: [starlabs]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  behavior:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install IA32 compiler dependencies
+        run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+      - name: Exercise strict measurement regressions
+        run: UefiPayloadPkg/UefiPayloadEntry/test-host.sh
