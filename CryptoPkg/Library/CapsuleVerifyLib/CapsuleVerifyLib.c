@@ -7,8 +7,8 @@
 #include <Library/BaseMemoryLib.h>
 #include <limits.h>
 #include <openssl/bio.h>
+#include <openssl/cms.h>
 #include <openssl/evp.h>
-#include <openssl/pkcs7.h>
 #include <openssl/x509.h>
 #include <openssl/x509_vfy.h>
 #include <openssl/x509v3.h>
@@ -141,39 +141,116 @@ CapsuleTrustValid (CONST UINT8 *Root, UINTN RootSize)
 }
 
 STATIC
-PKCS7 *
-DecodeSignature (CONST UINT8 *Signature, UINTN Size)
+CONST UINT8 *
+ReadDerObject (CONST UINT8 **Cursor, CONST UINT8 *Limit, int Type, int Class)
 {
-  CONST unsigned char *Cursor;
-  PKCS7 *Result;
-  PKCS7_SIGNED *Signed;
+  long Length;
+  int Tag;
+  int TagClass;
+  int Flags = ASN1_get_object (Cursor, &Length, &Tag, &TagClass, (long)(Limit - *Cursor));
 
-  Cursor = Signature;
-  Result = d2i_PKCS7 (NULL, &Cursor, (long)Size);
-  if (Result != NULL) {
-    if ((Cursor == Signature + Size) && PKCS7_type_is_signed (Result)) {
-      return Result;
-    }
-    PKCS7_free (Result);
+  if ((Flags & 0x81) || (Tag != Type) || (TagClass != Class) ||
+      (Length < 0) || (Length > Limit - *Cursor)) {
     return NULL;
+  }
+  return *Cursor + Length;
+}
+
+STATIC
+BOOLEAN
+HasSingleSha512Digest (CONST UINT8 *Signature, UINTN Size)
+{
+  /* DER AlgorithmIdentifier for SHA-512 with absent parameters. */
+  STATIC CONST UINT8 Sha512[] = {
+    0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03
+  };
+  CONST UINT8 *Cursor = Signature;
+  CONST UINT8 *Limit = Signature + Size;
+  CONST UINT8 *End;
+
+  /* ContentInfo SEQUENCE, contentType OID, explicit content, SignedData SEQUENCE. */
+  if (ReadDerObject (&Cursor, Limit, V_ASN1_SEQUENCE, V_ASN1_UNIVERSAL) != Limit) {
+    return FALSE;
+  }
+  Cursor = ReadDerObject (&Cursor, Limit, V_ASN1_OBJECT, V_ASN1_UNIVERSAL);
+  if (Cursor == NULL) {
+    return FALSE;
+  }
+  End = ReadDerObject (&Cursor, Limit, 0, V_ASN1_CONTEXT_SPECIFIC);
+  if ((End != Limit) ||
+      (ReadDerObject (&Cursor, End, V_ASN1_SEQUENCE, V_ASN1_UNIVERSAL) != End)) {
+    return FALSE;
   }
 
-  /* Existing FMP authentication also accepts an unwrapped SignedData value. */
-  Cursor = Signature;
-  Signed = d2i_PKCS7_SIGNED (NULL, &Cursor, (long)Size);
-  if ((Signed == NULL) || (Cursor != Signature + Size)) {
-    PKCS7_SIGNED_free (Signed);
-    return NULL;
+  /* SignedData version and digestAlgorithms SET. Skip the remaining fields. */
+  Cursor = ReadDerObject (&Cursor, End, V_ASN1_INTEGER, V_ASN1_UNIVERSAL);
+  if (Cursor == NULL) {
+    return FALSE;
   }
-  Result = PKCS7_new ();
-  if ((Result == NULL) || !PKCS7_set_type (Result, NID_pkcs7_signed)) {
-    PKCS7_SIGNED_free (Signed);
-    PKCS7_free (Result);
-    return NULL;
+  End = ReadDerObject (&Cursor, End, V_ASN1_SET, V_ASN1_UNIVERSAL);
+  return (End != NULL) && ((UINTN)(End - Cursor) == sizeof (Sha512)) &&
+         CompareMem (Cursor, Sha512, sizeof (Sha512)) == 0;
+}
+
+STATIC
+BOOLEAN
+VerifyMlDsa65 (CMS_ContentInfo *Message, X509_STORE *Store, BIO *Stream)
+{
+  STACK_OF (CMS_SignerInfo) *Signers;
+  CMS_SignerInfo *Signer;
+  EVP_PKEY *Key;
+  X509_ALGOR *Digest;
+  X509_ALGOR *SignatureAlgorithm;
+  CONST ASN1_OBJECT *Type;
+  int Parameters;
+
+  if ((OBJ_obj2nid (CMS_get0_type (Message)) != NID_pkcs7_signed) ||
+      (CMS_is_detached (Message) != 1) ||
+      (OBJ_obj2nid (CMS_get0_eContentType (Message)) != NID_pkcs7_data)) {
+    return FALSE;
   }
-  PKCS7_SIGNED_free (Result->d.sign);
-  Result->d.sign = Signed;
-  return Result;
+
+  Signers = CMS_get0_SignerInfos (Message);
+  if ((sk_CMS_SignerInfo_num (Signers) != 1) ||
+      (CMS_set1_signers_certs (Message, NULL, 0) != 1)) {
+    return FALSE;
+  }
+  Signer = sk_CMS_SignerInfo_value (Signers, 0);
+  CMS_SignerInfo_get0_algs (Signer, &Key, NULL, &Digest, &SignatureAlgorithm);
+  X509_ALGOR_get0 (&Type, &Parameters, NULL, SignatureAlgorithm);
+  if ((OBJ_obj2nid (Type) != NID_ML_DSA_65) || (Parameters != V_ASN1_UNDEF) ||
+      (Key == NULL) || !EVP_PKEY_is_a (Key, "ML-DSA-65")) {
+    return FALSE;
+  }
+
+  X509_ALGOR_get0 (&Type, &Parameters, NULL, Digest);
+  if ((OBJ_obj2nid (Type) != NID_sha512) || (Parameters != V_ASN1_UNDEF)) {
+    return FALSE;
+  }
+
+  /* Signed attributes and a single content digest keep verification bounded. */
+  Type = CMS_signed_get0_data_by_OBJ (Signer, OBJ_nid2obj (NID_pkcs9_contentType),
+                                    -3, V_ASN1_OBJECT);
+  return OBJ_obj2nid (Type) == NID_pkcs7_data &&
+         CMS_verify (Message, NULL, Store, Stream, NULL, CMS_BINARY) == 1;
+}
+
+STATIC
+BOOLEAN
+VerifySignature (CONST UINT8 *Signature, UINTN Size, X509_STORE *Store, BIO *Stream)
+{
+  CONST unsigned char *Cursor = Signature;
+  CMS_ContentInfo *Message;
+  BOOLEAN Verified;
+
+  if (!HasSingleSha512Digest (Signature, Size)) {
+    return FALSE;
+  }
+  Message = d2i_CMS_ContentInfo (NULL, &Cursor, (long)Size);
+  Verified = (Message != NULL) && (Cursor == Signature + Size) &&
+             VerifyMlDsa65 (Message, Store, Stream);
+  CMS_ContentInfo_free (Message);
+  return Verified;
 }
 
 BOOLEAN
@@ -182,7 +259,6 @@ CapsuleVerify (CAPSULE_VERIFIER *State, CONST UINT8 *Signature,
 {
   BIO_METHOD *Method = NULL;
   BIO *Stream = NULL;
-  PKCS7 *Message = NULL;
   X509 *Certificate = NULL;
   X509_STORE *Store = NULL;
   CONST unsigned char *Cursor;
@@ -212,13 +288,12 @@ CapsuleVerify (CAPSULE_VERIFIER *State, CONST UINT8 *Signature,
     return FALSE;
   }
 
-  Message = DecodeSignature (Signature, SignatureSize);
   Cursor = Root;
   Certificate = d2i_X509 (NULL, &Cursor, (long)RootSize);
   Store = X509_STORE_new ();
   State->BlockDigest = EVP_MD_CTX_new ();
   Method = BIO_meth_new (BIO_TYPE_SOURCE_SINK, "protected capsule stream");
-  if ((Message == NULL) || (Certificate == NULL) || (Cursor != Root + RootSize) ||
+  if ((Certificate == NULL) || (Cursor != Root + RootSize) ||
       (Store == NULL) || (State->BlockDigest == NULL) || (Method == NULL) ||
       !X509_STORE_add_cert (Store, Certificate) ||
       !X509_STORE_set_flags (Store, X509_V_FLAG_PARTIAL_CHAIN | X509_V_FLAG_NO_CHECK_TIME) ||
@@ -235,7 +310,7 @@ CapsuleVerify (CAPSULE_VERIFIER *State, CONST UINT8 *Signature,
   }
   BIO_set_init (Stream, 1);
   BIO_set_data (Stream, State);
-  State->Verified = PKCS7_verify (Message, NULL, Store, Stream, NULL, PKCS7_BINARY) == 1 &&
+  State->Verified = VerifySignature (Signature, SignatureSize, Store, Stream) &&
                     !State->Failed && (State->Position == State->SignedSize) &&
                     (State->BlockUsed == 0) &&
                     (State->BlockCount == State->ImageSize / CAPSULE_BLOCK_SIZE);
@@ -246,7 +321,6 @@ Done:
   State->BlockDigest = NULL;
   X509_STORE_free (Store);
   X509_free (Certificate);
-  PKCS7_free (Message);
   return State->Verified;
 }
 

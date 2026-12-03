@@ -17,3 +17,7 @@
 [LibraryClasses]
   BaseMemoryLib
   OpensslLib
+
+[BuildOptions]
+  # Match the compact OpenSSL library selected by Fixed MM.
+  *_*_*_CC_FLAGS = -DEDK2_OPENSSL_NOEC=1
