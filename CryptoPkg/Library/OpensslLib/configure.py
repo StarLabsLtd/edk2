@@ -28,7 +28,6 @@ def openssl_configure(openssldir, target, ec = True, lite = True):
         'no-cast',
         'no-chacha',
         'no-cmp',
-        'no-cms',
         'no-ct',
         'no-deprecated',
         'no-des',
@@ -89,7 +88,10 @@ def openssl_configure(openssldir, target, ec = True, lite = True):
         'no-whirlpool',
         'disable-legacy',
     ]
-    if not ec:
+    # Fixed MM uses the EC-disabled configuration for capsule CMS verification.
+    if ec:
+        cmdline += [ 'no-cms' ]
+    else:
         cmdline += [ 'no-ec', 'no-camellia', 'no-cmac' ]
     if lite:
         cmdline += [ 'no-camellia', 'no-dh', 'no-ecx', 'no-ml-dsa', 'no-slh-dsa' ]
