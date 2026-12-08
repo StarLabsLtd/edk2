@@ -1,5 +1,5 @@
 ## @file
-# Use protected-owner authentication for fixed-MM capsule updates.
+# Verify FMP signatures before fixed-MM capsule updates.
 # Copyright (c) 2026, Star Labs Systems. All rights reserved.<BR>
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 ##
@@ -14,6 +14,12 @@
 [Packages]
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
+  CryptoPkg/CryptoPkg.dec
   UefiPayloadPkg/UefiPayloadPkg.dec
 [LibraryClasses]
+  BaseCryptLib
+  BaseMemoryLib
   CorebootCapsuleLib
+  MemoryAllocationLib
+[Guids]
+  gEfiCertPkcs7Guid
