@@ -271,7 +271,6 @@ Dispatch(IN EFI_HANDLE Handle, IN CONST VOID *Context OPTIONAL,
     Geometry.Header = Header;
     Geometry.FlashSize = mInfo->FlashSize;
     Geometry.BlockSize = mInfo->BlockSize;
-    Geometry.LowestSupportedVersion = mPolicy.LowestSupportedVersion;
     CopyMem(CommBuffer, &Geometry, sizeof(Geometry));
     return EFI_SUCCESS;
   }

@@ -29,7 +29,7 @@ typedef struct {
 } COREBOOT_CAPSULE_HEADER;
 typedef struct {
   COREBOOT_CAPSULE_HEADER Header;
-  UINT32 FlashSize, BlockSize, LowestSupportedVersion;
+  UINT32 FlashSize, BlockSize;
 } COREBOOT_CAPSULE_GEOMETRY;
 typedef struct {
   COREBOOT_CAPSULE_HEADER Header;
@@ -46,4 +46,5 @@ STATIC_ASSERT(sizeof(COREBOOT_CAPSULE_PRIVATE_INFO) == 56, "Capsule private hand
 STATIC_ASSERT(sizeof(COREBOOT_CAPSULE_VBOOT_INFO) == 64, "Vboot private handoff ABI");
 STATIC_ASSERT(OFFSET_OF(COREBOOT_CAPSULE_PRIVATE_INFO, ImageGuid) == 40, "Capsule namespace ABI");
 STATIC_ASSERT(sizeof(COREBOOT_CAPSULE_HEADER) == 12, "Capsule wire header ABI");
+STATIC_ASSERT(sizeof(COREBOOT_CAPSULE_GEOMETRY) == 20, "Capsule INFO ABI");
 STATIC_ASSERT(OFFSET_OF(COREBOOT_CAPSULE_START, Signature) == 32, "Capsule begin ABI");
