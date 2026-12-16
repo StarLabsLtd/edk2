@@ -1429,6 +1429,7 @@ SetTheImage (
   Status = SetUpdateInProgressInVariable (Private, IncomingFwVersion);
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "FmpDxe(%s): SetTheImage() - Failed to persist update checkpoint. Status = %r\n", mImageIdName, Status));
+    LastAttemptStatus = LAST_ATTEMPT_STATUS_ERROR_UNSUCCESSFUL;
     goto cleanup;
   }
 
