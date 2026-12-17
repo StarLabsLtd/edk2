@@ -1,5 +1,5 @@
 ## @file
-# MM communication transport for the coreboot-owned variable service.
+# Answer the variable driver's MM messages from coreboot's ASS mailbox.
 #
 # Copyright (c) 2026, Star Labs Systems. All rights reserved.<BR>
 # SPDX-License-Identifier: BSD-2-Clause-Patent
@@ -16,6 +16,12 @@
 [Sources]
   CorebootMmCommunicationDxe.c
 
+[Sources.IA32]
+  Ia32/TriggerSmi.nasm
+
+[Sources.X64]
+  X64/TriggerSmi.nasm
+
 [Packages]
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
@@ -27,21 +33,20 @@
   BlParseLib
   DebugLib
   DxeServicesTableLib
-  IoLib
-  SafeIntLib
-  SynchronizationLib
-  TimerLib
+  MemoryAllocationLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
+  UefiLib
   UefiRuntimeLib
 
 [Guids]
-  gCorebootVariableServiceReadyGuid
+  gEfiEndOfDxeEventGroupGuid
   gEfiEventVirtualAddressChangeGuid
   gSmmVariableWriteGuid
   gVarCheckPolicyLibMmiHandlerGuid
 
 [Protocols]
+  gCorebootAssMailboxProtocolGuid               ## PRODUCES
   gEfiMmCommunication2ProtocolGuid              ## PRODUCES
   gEfiSmmVariableProtocolGuid                   ## PRODUCES
 

@@ -15,14 +15,13 @@
 [Packages]
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
+  UefiPayloadPkg/UefiPayloadPkg.dec
 [LibraryClasses]
   BaseMemoryLib
   DevicePathLib
   MemoryAllocationLib
   SecurityManagementLib
   UefiBootServicesTableLib
-[Guids]
-  gEfiEventReadyToBootGuid
 [Protocols]
+  gCorebootAssMailboxProtocolGuid
   gEfiFirmwareVolume2ProtocolGuid
-  gEfiMmCommunication2ProtocolGuid
