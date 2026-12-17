@@ -61,8 +61,10 @@ typedef struct {
   CHAR16        Name[];
 } PENDING_LOCK;
 
-STATIC LIST_ENTRY  mEndOfDxeLocks = INITIALIZE_LIST_HEAD_VARIABLE (mEndOfDxeLocks);
+STATIC LIST_ENTRY  mEndOfDxeLocks    = INITIALIZE_LIST_HEAD_VARIABLE (mEndOfDxeLocks);
+STATIC LIST_ENTRY  mReadyToBootLocks = INITIALIZE_LIST_HEAD_VARIABLE (mReadyToBootLocks);
 STATIC BOOLEAN     mEndOfDxe;
+STATIC BOOLEAN     mReadyToBoot;
 
 /**
   Raise the SMI and wait for the handler to change EAX.
@@ -328,6 +330,8 @@ SetPhase (
   EFI_STATUS  Status;
 
   EndOfDxe (NULL, NULL);
+  mReadyToBoot = TRUE;
+  SendLocks (&mReadyToBootLocks);
 
   Status = AssCall (COREBOOT_ASS_SET_PHASE, &Phase, sizeof (Phase), NULL, 0);
   if (EFI_ERROR (Status)) {
@@ -348,6 +352,24 @@ ReadyToBoot (
   )
 {
   return SetPhase (COREBOOT_ASS_PHASE_READY_TO_BOOT);
+}
+
+/**
+  See COREBOOT_ASS_LOCK_AT_READY_TO_BOOT.
+**/
+STATIC
+EFI_STATUS
+EFIAPI
+LockAtReadyToBoot (
+  IN CONST EFI_GUID  *Guid,
+  IN CONST CHAR16    *Name
+  )
+{
+  if (mReadyToBoot) {
+    return EFI_WRITE_PROTECTED;
+  }
+
+  return HoldLock (&mReadyToBootLocks, Guid, Name, StrSize (Name));
 }
 
 /**
@@ -725,7 +747,8 @@ STATIC EFI_MM_COMMUNICATION2_PROTOCOL  mMmCommunication2 = {
 
 STATIC COREBOOT_ASS_MAILBOX_PROTOCOL  mAssMailbox = {
   AssCall,
-  ReadyToBoot
+  ReadyToBoot,
+  LockAtReadyToBoot
 };
 
 STATIC

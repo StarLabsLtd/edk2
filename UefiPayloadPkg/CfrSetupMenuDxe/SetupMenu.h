@@ -12,11 +12,13 @@
 #include <PiDxe.h>
 #include <Protocol/DevicePath.h>
 #include <Protocol/HiiConfigAccess.h>
+#include <Protocol/CorebootAssMailbox.h>
 #include <Protocol/VariablePolicy.h>
 #include <Guid/MdeModuleHii.h>
 #include "SetupMenuNVDataStruc.h"
 
 extern EDKII_VARIABLE_POLICY_PROTOCOL  *mVariablePolicy;
+extern COREBOOT_ASS_MAILBOX_PROTOCOL   *mAssMailbox;
 
 extern UINT8  SetupMenuVfrBin[];
 

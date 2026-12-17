@@ -146,9 +146,31 @@ EFI_STATUS
   VOID
   );
 
+/**
+  Make a variable read-only when ASS enters ReadyToBoot. Setup can write it until
+  then.
+
+  ASS takes no locks once it is in that phase. An external image can bring the
+  phase forward, so a ReadyToBoot event is too late to ask for one.
+
+  @param[in] Guid  Vendor GUID.
+  @param[in] Name  Variable name.
+
+  @retval EFI_SUCCESS           The variable will be locked.
+  @retval EFI_WRITE_PROTECTED   ASS is already in that phase.
+  @retval EFI_OUT_OF_RESOURCES  There is no memory to record the lock.
+**/
+typedef
+EFI_STATUS
+(EFIAPI *COREBOOT_ASS_LOCK_AT_READY_TO_BOOT)(
+  IN CONST EFI_GUID  *Guid,
+  IN CONST CHAR16    *Name
+  );
+
 typedef struct {
-  COREBOOT_ASS_CALL             Call;
-  COREBOOT_ASS_READY_TO_BOOT    ReadyToBoot;
+  COREBOOT_ASS_CALL                     Call;
+  COREBOOT_ASS_READY_TO_BOOT            ReadyToBoot;
+  COREBOOT_ASS_LOCK_AT_READY_TO_BOOT    LockAtReadyToBoot;
 } COREBOOT_ASS_MAILBOX_PROTOCOL;
 
 extern EFI_GUID  gCorebootAssMailboxProtocolGuid;
