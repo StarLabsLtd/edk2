@@ -73,6 +73,7 @@
   DEFINE MEMORY_TYPE_EFI_ACPI_RECLAIM_MEMORY = 0x19
   DEFINE MEMORY_TYPE_INFORMATION_BIN_BASE = 0
   DEFINE MEMORY_TYPE_INFORMATION_BIN_SIZE = 0
+  DEFINE MERLIN_EC                    = FALSE
 
   #
   # Capsule updates
@@ -790,6 +791,7 @@
   gUefiPayloadPkgTokenSpaceGuid.PcdConnectAllDevices|$(CONNECT_ALL_DEVICES)
   gUefiPayloadPkgTokenSpaceGuid.PcdCbmemTimestamps|$(CBMEM_TIMESTAMPS)
   gUefiPayloadPkgTokenSpaceGuid.PcdUseFullCf9ResetSequence|TRUE
+  gUefiPayloadPkgTokenSpaceGuid.PcdMerlinEc|$(MERLIN_EC)
   ## This PCD specified whether ACPI SDT protocol is installed.
   gEfiMdeModulePkgTokenSpaceGuid.PcdInstallAcpiSdtProtocol|TRUE
   gEfiMdeModulePkgTokenSpaceGuid.PcdHiiOsRuntimeSupport|FALSE
