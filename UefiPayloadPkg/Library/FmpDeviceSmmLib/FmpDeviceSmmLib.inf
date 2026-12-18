@@ -18,6 +18,7 @@
   VERSION_STRING  = 1.0
   LIBRARY_CLASS   = FmpDeviceLib|DXE_DRIVER UEFI_DRIVER
   CONSTRUCTOR     = FmpDeviceSmmLibConstructor
+  DESTRUCTOR      = FmpDeviceSmmLibDestructor
 
 [Sources]
   FmpDeviceSmmLib.c
@@ -32,10 +33,13 @@
 
 [LibraryClasses]
   CorebootCapsuleLib
+  BaseLib
   BaseMemoryLib
   DebugLib
   HobLib
+  IoLib
   MemoryAllocationLib
+  ResetSystemLib
   SmmStoreLib
   UefiBootServicesTableLib
   UefiRuntimeServicesTableLib
@@ -48,3 +52,6 @@
 
 [Guids]
   gEfiFirmwareInfoHobGuid
+
+[Protocols]
+  gEdkiiPlatformSpecificResetHandlerProtocolGuid  ## SOMETIMES_CONSUMES
