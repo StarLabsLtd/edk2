@@ -1246,6 +1246,14 @@ CfrProduceStorageForOption (
     if (EFI_ERROR (Status)) {
       DEBUG ((DEBUG_WARN, "CFR: Failed to lock variable \"%s\"!\n", VariableCfrName));
     }
+  } else if ((OptionFlags & CFR_OPTFLAG_LOCK_AT_BOOT) && (mAssMailbox != NULL)) {
+    //
+    // ASS has no policy that depends on another variable.
+    //
+    Status = mAssMailbox->LockAtReadyToBoot (&gEficorebootNvDataGuid, VariableCfrName);
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_ERROR, "CFR: Failed to register boot lock for \"%s\": %r\n", VariableCfrName, Status));
+    }
   } else if ((OptionFlags & CFR_OPTFLAG_LOCK_AT_BOOT) && (mVariablePolicy != NULL)) {
     Status = RegisterVarStateVariablePolicy (
                mVariablePolicy,

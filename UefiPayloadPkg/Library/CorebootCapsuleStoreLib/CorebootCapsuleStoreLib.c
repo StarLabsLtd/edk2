@@ -36,7 +36,7 @@ EFI_STATUS SmmStoreLibEraseAnyBlock(EFI_LBA Block) { return EFI_UNSUPPORTED; }
 EFI_STATUS SmmStoreLibWriteAnyBlock(EFI_LBA Block, UINTN Offset, UINTN *Size, UINT8 *Buffer) { return EFI_UNSUPPORTED; }
 VOID EFIAPI SmmStoreLibDeinitialize(VOID) { CorebootCapsuleClose(); }
 
-/* Fixed-MM variables use the private FVB, not this capsule-only adapter. */
+/* Variables go through the ASS mailbox, not this capsule-only adapter. */
 EFI_STATUS EFIAPI SmmStoreLibVariableBegin(UINT64 *Generation) { return EFI_UNSUPPORTED; }
 EFI_STATUS EFIAPI SmmStoreLibVariableEnd(VOID) { return EFI_UNSUPPORTED; }
 EFI_STATUS SmmStoreLibGetMmioAddress(EFI_PHYSICAL_ADDRESS *Address) { return EFI_UNSUPPORTED; }

@@ -17,10 +17,8 @@
 [LibraryClasses]
   BaseLib
   BaseMemoryLib
-  MemoryAllocationLib
   UefiBootServicesTableLib
 [Guids]
-  gCorebootCapsuleUpdateGuid
   gEfiCertPkcs7Guid
 [Protocols]
-  gEfiMmCommunication2ProtocolGuid
+  gCorebootAssMailboxProtocolGuid

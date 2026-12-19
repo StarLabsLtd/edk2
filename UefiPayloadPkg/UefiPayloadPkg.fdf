@@ -248,7 +248,6 @@ INF MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystemRuntimeDxe.inf
 !elseif $(VARIABLE_SUPPORT) == "SPI"
 !if $(ASS) == TRUE
   INF UefiPayloadPkg/CorebootMmCommunicationDxe/CorebootMmCommunicationDxe.inf
-  INF UefiPayloadPkg/CorebootMmEventDxe/CorebootMmEventDxe.inf
 !else
   INF UefiPayloadPkg/FvbRuntimeDxe/FvbSmm.inf
   INF MdeModulePkg/Universal/FaultTolerantWriteDxe/FaultTolerantWriteSmm.inf
