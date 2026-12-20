@@ -27,6 +27,11 @@
 
 #include "EnrollDefaultKeys.h"
 
+//
+// coreboot's ASS creates this when it serves the default keys from flash.
+//
+#define ASS_CUSTOM_KEYS_NAME  L"CustomKeys"
+
 /**
    Enroll a set of certificates in a global variable, overwriting it.
 
@@ -728,9 +733,19 @@ EnrollDefaultKeys (
   UINTN KekMicrosoftUefi2023Size;
   UINT8 *PkMicrosoftOem2023 = 0;
   UINTN PkMicrosoftOem2023Size;
+  UINT8 CustomKeys;
+  UINTN CustomKeysSize;
 
   Status = gBS->LocateProtocol (&gEfiVariableWriteArchProtocolGuid, NULL, (VOID **)&Protocol);
   if (EFI_ERROR (Status)) {
+    return;
+  }
+
+  CustomKeysSize = sizeof (CustomKeys);
+  Status = gRT->GetVariable (ASS_CUSTOM_KEYS_NAME, &gEfiCustomModeEnableGuid, NULL,
+                  &CustomKeysSize, &CustomKeys);
+  if (!EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_INFO, "EnrollDefaultKeys: ASS serves the default keys\n"));
     return;
   }
 
