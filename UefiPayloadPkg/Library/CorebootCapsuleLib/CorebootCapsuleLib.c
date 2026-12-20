@@ -1,238 +1,292 @@
 /** @file
-  Keep capsule source storage alive while the protected owner uses it.
+  Hand firmware updates to ASS, and keep the image in memory until it is done.
+
   Copyright (c) 2026, Star Labs Systems. All rights reserved.<BR>
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 #include <PiDxe.h>
-#include <Guid/CorebootCapsule.h>
 #include <Guid/WinCertificate.h>
 #include <Guid/ImageAuthentication.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/CorebootCapsuleLib.h>
-#include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
-#include <Protocol/MmCommunication2.h>
+#include <Protocol/CorebootAssMailbox.h>
 
-STATIC EFI_MM_COMMUNICATION2_PROTOCOL *mCommunication;
-STATIC EFI_PHYSICAL_ADDRESS mSource;
-STATIC UINTN mSourcePages;
-STATIC UINT32 mTransaction;
-STATIC UINT32 mFlashSize;
-STATIC UINT32 mBlockSize;
+STATIC COREBOOT_ASS_MAILBOX_PROTOCOL  *mAss;
+STATIC EFI_PHYSICAL_ADDRESS           mSource;
+STATIC UINTN                          mSourcePages;
+STATIC UINT32                         mTransaction;
+STATIC UINT32                         mFlashSize;
+STATIC UINT32                         mBlockSize;
 
+/**
+  Send one request to ASS.
+
+  @param[in]      Command  The mailbox command.
+  @param[in, out] Params   The parameters, replaced by the answer.
+  @param[in]      Size     The size of Params in bytes.
+
+  @retval EFI_SUCCESS  ASS carried out the request.
+  @retval Others       There is no mailbox, or ASS refused the request.
+**/
 STATIC
 EFI_STATUS
-Send(VOID *Packet, UINTN PacketSize, UINTN *ResponseSize)
+Send (
+  IN     UINT32  Command,
+  IN OUT VOID    *Params,
+  IN     UINTN   Size
+  )
 {
-  EFI_MM_COMMUNICATE_HEADER *Header;
-  UINTN Size;
-  EFI_STATUS Status;
+  EFI_STATUS  Status;
 
-  if (PacketSize > COREBOOT_CAPSULE_MAX_SIGNATURE + sizeof(COREBOOT_CAPSULE_START)) {
-    return EFI_BAD_BUFFER_SIZE;
-  }
-  if (!mCommunication) {
-    Status = gBS->LocateProtocol(&gEfiMmCommunication2ProtocolGuid, NULL,
-                                 (VOID **)&mCommunication);
-    if (EFI_ERROR(Status)) {
+  if (mAss == NULL) {
+    Status = gBS->LocateProtocol (&gCorebootAssMailboxProtocolGuid, NULL, (VOID **)&mAss);
+    if (EFI_ERROR (Status)) {
       return Status;
     }
   }
-  Size = OFFSET_OF(EFI_MM_COMMUNICATE_HEADER, Data) + PacketSize;
-  Header = AllocateZeroPool(Size);
-  if (!Header) {
-    return EFI_OUT_OF_RESOURCES;
-  }
-  Header->HeaderGuid = gCorebootCapsuleUpdateGuid;
-  Header->MessageLength = PacketSize;
-  CopyMem(Header->Data, Packet, PacketSize);
-  Status = mCommunication->Communicate(mCommunication, Header, Header, &Size);
-  if (!EFI_ERROR(Status)) {
-    if (Size < OFFSET_OF(EFI_MM_COMMUNICATE_HEADER, Data) ||
-        !CompareGuid(&Header->HeaderGuid, &gCorebootCapsuleUpdateGuid) ||
-        Header->MessageLength > PacketSize ||
-        Header->MessageLength > Size - OFFSET_OF(EFI_MM_COMMUNICATE_HEADER, Data)) {
-      Status = EFI_DEVICE_ERROR;
-    } else {
-      CopyMem(Packet, Header->Data, Header->MessageLength);
-      *ResponseSize = Header->MessageLength;
-    }
-  }
-  FreePool(Header);
-  return Status;
+
+  return mAss->Call (Command, Params, Size, NULL, 0);
 }
 
-EFI_STATUS
-CorebootCapsuleGeometry(UINT32 *FlashSize, UINT32 *BlockSize)
-{
-  COREBOOT_CAPSULE_GEOMETRY Request;
-  UINTN Size;
-  EFI_STATUS Status;
+/**
+  Get the size of the flash and of the blocks that ASS programs.
 
-  if (!mFlashSize) {
-    ZeroMem(&Request, sizeof(Request));
-    Request.Header.Revision = COREBOOT_CAPSULE_REVISION;
-    Request.Header.Command = COREBOOT_CAPSULE_INFO;
-    Status = Send(&Request, sizeof(Request), &Size);
-    if (EFI_ERROR(Status)) {
+  @param[out] FlashSize  The size of the flash in bytes.
+  @param[out] BlockSize  The size of one block in bytes.
+
+  @retval EFI_SUCCESS       Both sizes were returned.
+  @retval EFI_DEVICE_ERROR  ASS returned sizes that cannot be used.
+  @retval Others            ASS did not answer the request.
+**/
+EFI_STATUS
+EFIAPI
+CorebootCapsuleGeometry (
+  OUT UINT32  *FlashSize,
+  OUT UINT32  *BlockSize
+  )
+{
+  COREBOOT_ASS_CAPSULE_GEOMETRY  Request;
+  EFI_STATUS                     Status;
+
+  if (mFlashSize == 0) {
+    ZeroMem (&Request, sizeof (Request));
+    Status = Send (COREBOOT_ASS_CAPSULE_INFO, &Request, sizeof (Request));
+    if (EFI_ERROR (Status)) {
       return Status;
     }
-    if (Size != sizeof(Request) || Request.BlockSize != 65536 || !Request.FlashSize ||
-        Request.FlashSize % Request.BlockSize || Request.FlashSize / Request.BlockSize > 512) {
+
+    if ((Request.BlockSize != 65536) || (Request.FlashSize == 0) ||
+        (Request.FlashSize % Request.BlockSize != 0) || (Request.FlashSize / Request.BlockSize > 512))
+    {
       return EFI_DEVICE_ERROR;
     }
+
     mFlashSize = Request.FlashSize;
     mBlockSize = Request.BlockSize;
   }
+
   *FlashSize = mFlashSize;
   *BlockSize = mBlockSize;
   return EFI_SUCCESS;
 }
 
+/**
+  End the open transaction, if there is one, and free the copy of the image.
+**/
 VOID
-CorebootCapsuleClose(VOID)
+EFIAPI
+CorebootCapsuleClose (
+  VOID
+  )
 {
-  COREBOOT_CAPSULE_HEADER Request;
-  UINTN Size;
-
-  if (mTransaction) {
-    Request = (COREBOOT_CAPSULE_HEADER) {
-      COREBOOT_CAPSULE_REVISION, COREBOOT_CAPSULE_CLOSE, mTransaction
-    };
-    Send(&Request, sizeof(Request), &Size);
+  if (mTransaction != 0) {
+    Send (COREBOOT_ASS_CAPSULE_CLOSE, &mTransaction, sizeof (mTransaction));
     mTransaction = 0;
   }
-  if (mSourcePages) {
-    gBS->FreePages(mSource, mSourcePages);
-    mSource = 0;
+
+  if (mSourcePages != 0) {
+    gBS->FreePages (mSource, mSourcePages);
+    mSource      = 0;
     mSourcePages = 0;
   }
 }
 
-EFI_STATUS
-CorebootCapsuleAuthenticate(EFI_FIRMWARE_IMAGE_AUTHENTICATION *Image, UINTN Size)
-{
-  EFI_FIRMWARE_IMAGE_AUTHENTICATION Authentication;
-  COREBOOT_CAPSULE_START *Request;
-  UINTN PayloadOffset, PayloadSize, SignedSize, SignatureSize, ResponseSize;
-  UINT32 FlashSize, BlockSize;
-  EFI_PHYSICAL_ADDRESS Address;
-  EFI_STATUS Status;
+/**
+  Copy a signed image below 4 GiB and have ASS verify it.  Success opens the
+  transaction that CorebootCapsuleApply() uses.
 
-  CorebootCapsuleClose();
-  if (!Image || Size < sizeof(Authentication)) {
+  @param[in] Image  The image, starting with its authentication header.
+  @param[in] Size   The size of the image in bytes.
+
+  @retval EFI_SUCCESS             ASS accepted the image.
+  @retval EFI_INVALID_PARAMETER   Image is NULL or too small.
+  @retval EFI_SECURITY_VIOLATION  The authentication header is not valid.
+  @retval EFI_BAD_BUFFER_SIZE     The payload does not fit this flash.
+  @retval Others                  ASS refused the image, or memory ran out.
+**/
+EFI_STATUS
+EFIAPI
+CorebootCapsuleAuthenticate (
+  IN EFI_FIRMWARE_IMAGE_AUTHENTICATION  *Image,
+  IN UINTN                              Size
+  )
+{
+  EFI_FIRMWARE_IMAGE_AUTHENTICATION  Authentication;
+  COREBOOT_ASS_CAPSULE_START         Request;
+  UINTN                              PayloadOffset, PayloadSize, SignedSize;
+  UINT32                             FlashSize, BlockSize;
+  EFI_PHYSICAL_ADDRESS               Address;
+  EFI_STATUS                         Status;
+
+  CorebootCapsuleClose ();
+  if ((Image == NULL) || (Size < sizeof (Authentication))) {
     return EFI_INVALID_PARAMETER;
   }
-  CopyMem(&Authentication, Image, sizeof(Authentication));
-  if (Authentication.AuthInfo.Hdr.dwLength <= OFFSET_OF(WIN_CERTIFICATE_UEFI_GUID, CertData) ||
-      Authentication.AuthInfo.Hdr.dwLength > Size - sizeof(UINT64) ||
-      Authentication.AuthInfo.Hdr.wRevision != 0x0200 ||
-      Authentication.AuthInfo.Hdr.wCertificateType != WIN_CERT_TYPE_EFI_GUID ||
-      !CompareGuid(&Authentication.AuthInfo.CertType, &gEfiCertPkcs7Guid)) {
+
+  CopyMem (&Authentication, Image, sizeof (Authentication));
+  if ((Authentication.AuthInfo.Hdr.dwLength <= OFFSET_OF (WIN_CERTIFICATE_UEFI_GUID, CertData)) ||
+      (Authentication.AuthInfo.Hdr.dwLength > Size - sizeof (UINT64)) ||
+      (Authentication.AuthInfo.Hdr.wRevision != 0x0200) ||
+      (Authentication.AuthInfo.Hdr.wCertificateType != WIN_CERT_TYPE_EFI_GUID) ||
+      !CompareGuid (&Authentication.AuthInfo.CertType, &gEfiCertPkcs7Guid))
+  {
     return EFI_SECURITY_VIOLATION;
   }
-  Status = CorebootCapsuleGeometry(&FlashSize, &BlockSize);
-  if (EFI_ERROR(Status)) {
+
+  Status = CorebootCapsuleGeometry (&FlashSize, &BlockSize);
+  if (EFI_ERROR (Status)) {
     return Status;
   }
-  PayloadOffset = sizeof(UINT64) + Authentication.AuthInfo.Hdr.dwLength;
-  PayloadSize = Size - PayloadOffset;
-  if (PayloadSize < FlashSize + 16 || PayloadSize - FlashSize > 65536 - sizeof(UINT64)) {
+
+  PayloadOffset = sizeof (UINT64) + Authentication.AuthInfo.Hdr.dwLength;
+  PayloadSize   = Size - PayloadOffset;
+  if ((PayloadSize < FlashSize + 16) || (PayloadSize - FlashSize > 65536 - sizeof (UINT64))) {
     return EFI_BAD_BUFFER_SIZE;
   }
-  SignatureSize = Authentication.AuthInfo.Hdr.dwLength - OFFSET_OF(WIN_CERTIFICATE_UEFI_GUID, CertData);
-  if (SignatureSize > COREBOOT_CAPSULE_MAX_SIGNATURE) {
-    return EFI_BAD_BUFFER_SIZE;
-  }
-  SignedSize = PayloadSize + sizeof(UINT64);
-  Address = MAX_UINT32;
-  Status = gBS->AllocatePages(AllocateMaxAddress, EfiBootServicesData,
-                              EFI_SIZE_TO_PAGES(SignedSize), &Address);
-  if (EFI_ERROR(Status)) {
+
+  SignedSize = PayloadSize + sizeof (UINT64);
+  Address    = MAX_UINT32;
+  Status     = gBS->AllocatePages (
+                      AllocateMaxAddress,
+                      EfiBootServicesData,
+                      EFI_SIZE_TO_PAGES (SignedSize),
+                      &Address
+                      );
+  if (EFI_ERROR (Status)) {
     return Status;
   }
-  mSource = Address;
-  mSourcePages = EFI_SIZE_TO_PAGES(SignedSize);
-  CopyMem((VOID *)(UINTN)mSource, (UINT8 *)Image + PayloadOffset, PayloadSize);
-  CopyMem((UINT8 *)(UINTN)mSource + PayloadSize, &Authentication.MonotonicCount, sizeof(UINT64));
-  Request = AllocateZeroPool(sizeof(*Request) + SignatureSize);
-  if (!Request) {
-    CorebootCapsuleClose();
-    return EFI_OUT_OF_RESOURCES;
+
+  mSource      = Address;
+  mSourcePages = EFI_SIZE_TO_PAGES (SignedSize);
+  CopyMem ((VOID *)(UINTN)mSource, (UINT8 *)Image + PayloadOffset, PayloadSize);
+  CopyMem ((UINT8 *)(UINTN)mSource + PayloadSize, &Authentication.MonotonicCount, sizeof (UINT64));
+  Request.Address     = mSource;
+  Request.Size        = (UINT32)SignedSize;
+  Request.HeaderSize  = ReadUnaligned32 ((CONST UINT32 *)((CONST UINT8 *)(UINTN)mSource + 4));
+  Request.Transaction = 0;
+  Status              = Send (COREBOOT_ASS_CAPSULE_BEGIN, &Request, sizeof (Request));
+  if (!EFI_ERROR (Status) && (Request.Transaction == 0)) {
+    Status = EFI_DEVICE_ERROR;
   }
-  Request->Header.Revision = COREBOOT_CAPSULE_REVISION;
-  Request->Header.Command = COREBOOT_CAPSULE_BEGIN;
-  Request->Address = mSource;
-  Request->SignedSize = (UINT32)SignedSize;
-  Request->ImageOffset = ReadUnaligned32((CONST UINT32 *)((CONST UINT8 *)(UINTN)mSource + 4));
-  Request->SignatureSize = (UINT32)SignatureSize;
-  CopyMem(Request->Signature, Image->AuthInfo.CertData, SignatureSize);
-  Status = Send(Request, sizeof(*Request) + SignatureSize, &ResponseSize);
-  if (!EFI_ERROR(Status)) {
-    if (ResponseSize != sizeof(*Request) || !Request->Header.Transaction) {
-      Status = EFI_DEVICE_ERROR;
-    } else {
-      mTransaction = Request->Header.Transaction;
-    }
+
+  if (EFI_ERROR (Status)) {
+    CorebootCapsuleClose ();
+    return Status;
   }
-  FreePool(Request);
-  if (EFI_ERROR(Status)) {
-    CorebootCapsuleClose();
-  }
-  return Status;
+
+  mTransaction = Request.Transaction;
+  return EFI_SUCCESS;
 }
 
+/**
+  Have ASS program one block of the accepted image.
+
+  @param[in] Block  The number of the block.
+
+  @retval EFI_SUCCESS        The block was programmed.
+  @retval EFI_ACCESS_DENIED  No image is accepted, or Block is out of range.
+  @retval Others             ASS failed to program the block.
+**/
 STATIC
 EFI_STATUS
-ProgramBlock(EFI_LBA Block)
+ProgramBlock (
+  IN EFI_LBA  Block
+  )
 {
-  COREBOOT_CAPSULE_BLOCK Request;
-  UINTN Size;
+  COREBOOT_ASS_CAPSULE_BLOCK  Request;
 
-  if (!mTransaction || !mBlockSize || Block >= mFlashSize / mBlockSize) {
+  if ((mTransaction == 0) || (mBlockSize == 0) || (Block >= mFlashSize / mBlockSize)) {
     return EFI_ACCESS_DENIED;
   }
-  Request.Header = (COREBOOT_CAPSULE_HEADER) {
-    COREBOOT_CAPSULE_REVISION, COREBOOT_CAPSULE_PROGRAM, mTransaction
-  };
-  Request.Block = (UINT32)Block;
-  return Send(&Request, sizeof(Request), &Size);
+
+  Request.Transaction = mTransaction;
+  Request.Block       = (UINT32)Block;
+  return Send (COREBOOT_ASS_CAPSULE_PROGRAM, &Request, sizeof (Request));
 }
 
-/* The protected owner merges and verifies the complete plan once per block.
-   Do not run the legacy per-region buffer verifier against that union. */
-EFI_STATUS
-CorebootCapsuleApply(EFI_FIRMWARE_MANAGEMENT_UPDATE_IMAGE_PROGRESS Progress OPTIONAL)
-{
-  UINT32 Flash, BlockSize;
-  UINTN Block;
-  EFI_STATUS Status;
+/**
+  Program every block of the image that ASS accepted, then end the transaction.
 
-  if (!mTransaction) {
+  @param[in] Progress  Optional function that reports the progress.
+
+  @retval EFI_SUCCESS        The update is complete.
+  @retval EFI_ACCESS_DENIED  No image has been accepted.
+  @retval EFI_UNSUPPORTED    ASS does not program the flash in this build.
+  @retval Others             ASS failed to program a block.
+**/
+EFI_STATUS
+EFIAPI
+CorebootCapsuleApply (
+  IN EFI_FIRMWARE_MANAGEMENT_UPDATE_IMAGE_PROGRESS  Progress OPTIONAL
+  )
+{
+  UINT32      Flash, BlockSize;
+  UINTN       Block;
+  EFI_STATUS  Status;
+
+  if (mTransaction == 0) {
     return EFI_ACCESS_DENIED;
   }
-  Status = CorebootCapsuleGeometry(&Flash, &BlockSize);
-  if (EFI_ERROR(Status)) {
+
+  Status = CorebootCapsuleGeometry (&Flash, &BlockSize);
+  if (EFI_ERROR (Status)) {
     goto Done;
   }
+
   for (Block = 0; Block < Flash / BlockSize; Block++) {
-    Status = ProgramBlock(Block);
-    if (EFI_ERROR(Status)) {
+    Status = ProgramBlock (Block);
+    if (EFI_ERROR (Status)) {
       goto Done;
     }
-    if (Progress) {
-      Status = Progress((Block + 1) * 100 / (Flash / BlockSize));
-      if (EFI_ERROR(Status)) {
-        /* A failed display callback must not interrupt a firmware update. */
+
+    if (Progress != NULL) {
+      Status = Progress ((Block + 1) * 100 / (Flash / BlockSize));
+      if (EFI_ERROR (Status)) {
+        // A failed display callback must not interrupt a firmware update.
         Progress = NULL;
       }
     }
   }
+
   Status = EFI_SUCCESS;
 Done:
-  CorebootCapsuleClose();
+  CorebootCapsuleClose ();
   return Status;
 }
 
-BOOLEAN CorebootCapsuleIsProtected(VOID) { return TRUE; }
+/**
+  Tell whether ASS programs the flash.
+
+  @retval TRUE   Updates go through CorebootCapsuleApply().
+  @retval FALSE  Updates use the FMP driver's own flash path.
+**/
+BOOLEAN
+EFIAPI
+CorebootCapsuleIsProtected (
+  VOID
+  )
+{
+  return TRUE;
+}

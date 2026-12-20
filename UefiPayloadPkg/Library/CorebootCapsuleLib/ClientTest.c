@@ -1,116 +1,303 @@
 /** @file
-  Production client framing, staging lifetime and complete-block iteration.
+  Host test for the capsule client: requests, staging lifetime and blocks.
+
   Copyright (c) 2026, Star Labs Systems. All rights reserved.<BR>
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #undef NULL
 #include "CorebootCapsuleLib.c"
-EFI_GUID gCorebootCapsuleUpdateGuid = {.Data1 = 1};
-EFI_GUID gEfiCertPkcs7Guid = {.Data1 = 2};
-EFI_GUID gEfiMmCommunication2ProtocolGuid = {.Data1 = 3};
-static EFI_BOOT_SERVICES Services;
-EFI_BOOT_SERVICES *gBS = &Services;
-static EFI_MM_COMMUNICATION2_PROTOCOL Communication;
-static unsigned Mode, Programs, Closes, Frees;
-static EFI_STATUS ProgramStatus;
-VOID *EFIAPI CopyMem(VOID *d, CONST VOID *s, UINTN n) { return memcpy(d, s, n); }
-VOID *EFIAPI ZeroMem(VOID *d, UINTN n) { return memset(d, 0, n); }
-BOOLEAN EFIAPI CompareGuid(CONST GUID *a, CONST GUID *b) { return !memcmp(a, b, sizeof(*a)); }
-UINT32 EFIAPI ReadUnaligned32(CONST VOID *p) { UINT32 v; memcpy(&v, p, sizeof(v)); return v; }
-VOID *EFIAPI AllocateZeroPool(UINTN n) { return calloc(1, n); }
-VOID *EFIAPI AllocatePool(UINTN n) { return malloc(n); }
-VOID EFIAPI FreePool(VOID *p) { free(p); }
-static EFI_STATUS EFIAPI Pages(EFI_ALLOCATE_TYPE t, EFI_MEMORY_TYPE m, UINTN n, EFI_PHYSICAL_ADDRESS *a)
-{ (void)t; (void)m; *a = (UINTN)malloc(EFI_PAGES_TO_SIZE(n)); return *a ? EFI_SUCCESS : EFI_OUT_OF_RESOURCES; }
-static EFI_STATUS EFIAPI FreePagesMock(EFI_PHYSICAL_ADDRESS a, UINTN n)
-{ (void)n; free((VOID *)(UINTN)a); Frees++; return EFI_SUCCESS; }
-static EFI_STATUS EFIAPI SendMock(CONST EFI_MM_COMMUNICATION2_PROTOCOL *p, VOID *physical, VOID *virtual, UINTN *size)
+
+//
+// coreboot's signed capsule header: signature, size, version, floor, image GUID.
+//
+#define TEST_HEADER_SIZE  32
+#define TEST_BLOCK_SIZE   65536
+#define TEST_FLASH_SIZE   (2 * TEST_BLOCK_SIZE)
+#define TEST_TRANSACTION  7
+#define TEST_COUNT        9
+
+EFI_GUID  gEfiCertPkcs7Guid               = { .Data1 = 2 };
+EFI_GUID  gCorebootAssMailboxProtocolGuid = { .Data1 = 3 };
+
+static EFI_BOOT_SERVICES              Services;
+EFI_BOOT_SERVICES                     *gBS = &Services;
+static COREBOOT_ASS_MAILBOX_PROTOCOL  Ass;
+
+enum {
+  ModeWorks,
+  ModeNoAnswer,
+  ModeOddFlash,
+  ModeNoBlocks,
+  ModeNoTransaction
+};
+
+static unsigned    Mode;
+static unsigned    Programs;
+static unsigned    Closes;
+static unsigned    Frees;
+static EFI_STATUS  ProgramStatus;
+
+VOID *
+EFIAPI
+CopyMem (
+  VOID        *Destination,
+  CONST VOID  *Source,
+  UINTN       Length
+  )
 {
-  EFI_MM_COMMUNICATE_HEADER *h = virtual;
-  COREBOOT_CAPSULE_HEADER *r = (VOID *)h->Data;
-  (void)p; (void)physical;
-  if (Mode == 1) return EFI_DEVICE_ERROR;
-  if (Mode == 2) { h->HeaderGuid.Data1++; return EFI_SUCCESS; }
-  if (Mode == 3) { h->MessageLength++; return EFI_SUCCESS; }
-  if (Mode == 4) { *size = 0; return EFI_SUCCESS; }
-  switch (r->Command) {
-    case COREBOOT_CAPSULE_INFO: {
-      COREBOOT_CAPSULE_GEOMETRY *g = (VOID *)r;
-      g->FlashSize = 2 * 65536;
-      g->BlockSize = Mode == 5 ? 0 : 65536;
+  return memcpy (Destination, Source, Length);
+}
+
+VOID *
+EFIAPI
+ZeroMem (
+  VOID   *Buffer,
+  UINTN  Length
+  )
+{
+  return memset (Buffer, 0, Length);
+}
+
+BOOLEAN
+EFIAPI
+CompareGuid (
+  CONST GUID  *Guid1,
+  CONST GUID  *Guid2
+  )
+{
+  return !memcmp (Guid1, Guid2, sizeof (*Guid1));
+}
+
+UINT32
+EFIAPI
+ReadUnaligned32 (
+  CONST VOID  *Buffer
+  )
+{
+  UINT32  Value;
+
+  memcpy (&Value, Buffer, sizeof (Value));
+  return Value;
+}
+
+static EFI_STATUS
+EFIAPI
+AllocatePagesMock (
+  EFI_ALLOCATE_TYPE     Type,
+  EFI_MEMORY_TYPE       MemoryType,
+  UINTN                 Pages,
+  EFI_PHYSICAL_ADDRESS  *Memory
+  )
+{
+  (void)Type;
+  (void)MemoryType;
+  *Memory = (UINTN)malloc (EFI_PAGES_TO_SIZE (Pages));
+  return *Memory ? EFI_SUCCESS : EFI_OUT_OF_RESOURCES;
+}
+
+static EFI_STATUS
+EFIAPI
+FreePagesMock (
+  EFI_PHYSICAL_ADDRESS  Memory,
+  UINTN                 Pages
+  )
+{
+  (void)Pages;
+  free ((VOID *)(UINTN)Memory);
+  Frees++;
+  return EFI_SUCCESS;
+}
+
+static EFI_STATUS
+EFIAPI
+CallMock (
+  UINT32      Command,
+  VOID        *Params,
+  UINTN       Size,
+  CONST VOID  *Extra,
+  UINTN       ExtraSize
+  )
+{
+  COREBOOT_ASS_CAPSULE_GEOMETRY  *Geometry;
+  COREBOOT_ASS_CAPSULE_START     *Start;
+  COREBOOT_ASS_CAPSULE_BLOCK     *Block;
+  UINT64                         Count;
+
+  (void)Extra;
+  if (Mode == ModeNoAnswer) {
+    return EFI_DEVICE_ERROR;
+  }
+
+  switch (Command) {
+    case COREBOOT_ASS_CAPSULE_INFO:
+      Geometry = Params;
+      if ((Size != sizeof (*Geometry)) || ExtraSize) {
+        abort ();
+      }
+
+      Geometry->FlashSize = Mode == ModeOddFlash ? TEST_FLASH_SIZE + 1 : TEST_FLASH_SIZE;
+      Geometry->BlockSize = Mode == ModeNoBlocks ? 0 : TEST_BLOCK_SIZE;
       return EFI_SUCCESS;
-    }
-    case COREBOOT_CAPSULE_BEGIN: {
-      COREBOOT_CAPSULE_START *b = (VOID *)r;
-      UINT64 Count;
-      memcpy(&Count, (UINT8 *)(UINTN)b->Address + b->SignedSize - 8, 8);
-      if (b->ImageOffset != 16 || b->SignatureSize != 1 || b->Signature[0] != 0xa5 || Count != 9)
-        abort();
-      b->Header.Transaction = 7;
-      h->MessageLength = sizeof(*b);
-      *size = OFFSET_OF(EFI_MM_COMMUNICATE_HEADER, Data) + sizeof(*b);
+
+    case COREBOOT_ASS_CAPSULE_BEGIN:
+      Start = Params;
+      if ((Size != sizeof (*Start)) || ExtraSize) {
+        abort ();
+      }
+
+      //
+      // The client puts the capsule's monotonic count after the payload.
+      //
+      memcpy (&Count, (UINT8 *)(UINTN)Start->Address + Start->Size - sizeof (Count), sizeof (Count));
+      if ((Start->HeaderSize != TEST_HEADER_SIZE) || (Count != TEST_COUNT)) {
+        abort ();
+      }
+
+      Start->Transaction = Mode == ModeNoTransaction ? 0 : TEST_TRANSACTION;
       return EFI_SUCCESS;
-    }
-    case COREBOOT_CAPSULE_PROGRAM: {
-      COREBOOT_CAPSULE_BLOCK *b = (VOID *)r;
-      if (r->Transaction != 7) return EFI_ACCESS_DENIED;
+
+    case COREBOOT_ASS_CAPSULE_PROGRAM:
+      Block = Params;
+      if ((Size != sizeof (*Block)) || ExtraSize) {
+        abort ();
+      }
+
+      if (Block->Transaction != TEST_TRANSACTION) {
+        return EFI_ACCESS_DENIED;
+      }
+
       Programs++;
-      return b->Block == 0 ? ProgramStatus : EFI_SUCCESS;
-    }
-    case COREBOOT_CAPSULE_CLOSE:
+      return Block->Block == 0 ? ProgramStatus : EFI_SUCCESS;
+
+    case COREBOOT_ASS_CAPSULE_CLOSE:
+      if ((Size != sizeof (UINT32)) || (*(UINT32 *)Params != TEST_TRANSACTION)) {
+        abort ();
+      }
+
       Closes++;
       return EFI_SUCCESS;
-    default: return EFI_UNSUPPORTED;
+
+    default:
+      return EFI_UNSUPPORTED;
   }
 }
-static EFI_STATUS EFIAPI Locate(EFI_GUID *g, VOID *r, VOID **p)
-{ (void)g; (void)r; *p = &Communication; return EFI_SUCCESS; }
-static EFI_STATUS EFIAPI Cancel(UINTN Percentage)
-{ (void)Percentage; return EFI_ABORTED; }
-#define CHECK(x) do { if (!(x)) { fprintf(stderr, "client %u: %s\n", __LINE__, #x); return 1; } } while (0)
-int main(void)
+
+static EFI_STATUS
+EFIAPI
+LocateProtocolMock (
+  EFI_GUID  *Protocol,
+  VOID      *Registration,
+  VOID      **Interface
+  )
 {
-  UINT32 Flash, Block;
-  UINTN Size = sizeof(UINT64) + OFFSET_OF(WIN_CERTIFICATE_UEFI_GUID, CertData) + 1 + 16 + 2 * 65536;
-  EFI_FIRMWARE_IMAGE_AUTHENTICATION *Image = calloc(1, Size);
-  UINT8 *Payload;
-  CHECK(Image);
-  Communication.Communicate = SendMock;
-  Services.LocateProtocol = Locate;
-  Services.AllocatePages = Pages;
-  Services.FreePages = FreePagesMock;
-  for (Mode = 1; Mode <= 5; Mode++) {
-    CHECK(EFI_ERROR(CorebootCapsuleGeometry(&Flash, &Block)) && !mFlashSize);
+  (void)Protocol;
+  (void)Registration;
+  *Interface = &Ass;
+  return EFI_SUCCESS;
+}
+
+static EFI_STATUS
+EFIAPI
+Cancel (
+  UINTN  Percentage
+  )
+{
+  (void)Percentage;
+  return EFI_ABORTED;
+}
+
+#define CHECK(x)                                                \
+  do {                                                          \
+    if (!(x)) {                                                 \
+      fprintf (stderr, "client %u: %s\n", __LINE__, #x);        \
+      return 1;                                                 \
+    }                                                           \
+  } while (0)
+
+int
+main (
+  void
+  )
+{
+  UINTN                              AuthSize;
+  UINTN                              Size;
+  UINT32                             Flash;
+  UINT32                             BlockSize;
+  EFI_FIRMWARE_IMAGE_AUTHENTICATION  *Image;
+  UINT8                              *Payload;
+
+  AuthSize = OFFSET_OF (WIN_CERTIFICATE_UEFI_GUID, CertData) + 1;
+  Size     = sizeof (UINT64) + AuthSize + TEST_HEADER_SIZE + TEST_FLASH_SIZE;
+  Image    = calloc (1, Size);
+  CHECK (Image);
+
+  Ass.Call                = CallMock;
+  Services.LocateProtocol = LocateProtocolMock;
+  Services.AllocatePages  = AllocatePagesMock;
+  Services.FreePages      = FreePagesMock;
+
+  //
+  // Geometry: no answer, a flash size that isn't whole blocks, no blocks.
+  //
+  for (Mode = ModeNoAnswer; Mode <= ModeNoBlocks; Mode++) {
+    CHECK (EFI_ERROR (CorebootCapsuleGeometry (&Flash, &BlockSize)) && !mFlashSize);
   }
-  Mode = 0;
-  CHECK(CorebootCapsuleGeometry(&Flash, &Block) == EFI_SUCCESS && Flash == 131072 && Block == 65536);
-  CHECK(CorebootCapsuleApply(NULL) == EFI_ACCESS_DENIED);
-  CHECK(CorebootCapsuleAuthenticate(Image, Size) == EFI_SECURITY_VIOLATION);
-  Image->MonotonicCount = 9;
-  Image->AuthInfo.Hdr.dwLength = OFFSET_OF(WIN_CERTIFICATE_UEFI_GUID, CertData) + 1;
-  Image->AuthInfo.Hdr.wRevision = 0x0200;
+
+  Mode = ModeWorks;
+  CHECK (CorebootCapsuleGeometry (&Flash, &BlockSize) == EFI_SUCCESS);
+  CHECK (Flash == TEST_FLASH_SIZE && BlockSize == TEST_BLOCK_SIZE);
+  CHECK (CorebootCapsuleApply (NULL) == EFI_ACCESS_DENIED);
+  CHECK (CorebootCapsuleAuthenticate (Image, Size) == EFI_SECURITY_VIOLATION);
+
+  Image->MonotonicCount               = TEST_COUNT;
+  Image->AuthInfo.Hdr.dwLength        = AuthSize;
+  Image->AuthInfo.Hdr.wRevision       = 0x0200;
   Image->AuthInfo.Hdr.wCertificateType = WIN_CERT_TYPE_EFI_GUID;
-  Image->AuthInfo.CertType = gEfiCertPkcs7Guid;
-  Image->AuthInfo.CertData[0] = 0xa5;
-  Payload = (UINT8 *)Image + sizeof(UINT64) + Image->AuthInfo.Hdr.dwLength;
-  Payload[0] = 'M'; Payload[1] = 'S'; Payload[2] = 'S'; Payload[3] = '1';
-  Payload[4] = 16;
-  CHECK(CorebootCapsuleAuthenticate(Image, Size) == EFI_SUCCESS && mTransaction == 7 && mSourcePages);
-  CHECK((VOID *)(UINTN)mSource != Payload && !memcmp((VOID *)(UINTN)mSource, Payload, 16 + 131072));
-  CHECK(CorebootCapsuleApply(NULL) == EFI_SUCCESS && Programs == 2 && Closes == 1 && Frees == 1 && !mTransaction && !mSourcePages);
-  CHECK(CorebootCapsuleAuthenticate(Image, Size) == EFI_SUCCESS);
+  Image->AuthInfo.CertType            = gEfiCertPkcs7Guid;
+  Image->AuthInfo.CertData[0]         = 0xa5;
+
+  Payload = (UINT8 *)Image + sizeof (UINT64) + AuthSize;
+  memcpy (Payload, "MSS1", 4);
+  Payload[4] = TEST_HEADER_SIZE;
+
+  //
+  // A refused BEGIN frees the staged copy.
+  //
+  Mode = ModeNoTransaction;
+  CHECK (CorebootCapsuleAuthenticate (Image, Size) == EFI_DEVICE_ERROR);
+  CHECK (!mTransaction && !mSourcePages && Frees == 1);
+
+  Mode  = ModeWorks;
+  Frees = 0;
+  CHECK (CorebootCapsuleAuthenticate (Image, Size) == EFI_SUCCESS && mTransaction == TEST_TRANSACTION && mSourcePages);
+  CHECK ((VOID *)(UINTN)mSource != Payload);
+  CHECK (!memcmp ((VOID *)(UINTN)mSource, Payload, TEST_HEADER_SIZE + TEST_FLASH_SIZE));
+  CHECK (CorebootCapsuleApply (NULL) == EFI_SUCCESS && Programs == 2 && Closes == 1);
+  CHECK (Frees == 1 && !mTransaction && !mSourcePages);
+
+  //
+  // A failed block stops the update.
+  //
+  CHECK (CorebootCapsuleAuthenticate (Image, Size) == EFI_SUCCESS);
   ProgramStatus = EFI_SECURITY_VIOLATION;
-  CHECK(CorebootCapsuleApply(NULL) == EFI_SECURITY_VIOLATION && Programs == 3 && Frees == 2);
-  CHECK(CorebootCapsuleAuthenticate(Image, Size) == EFI_SUCCESS);
+  CHECK (CorebootCapsuleApply (NULL) == EFI_SECURITY_VIOLATION && Programs == 3 && Frees == 2);
+
+  //
+  // A failed progress report doesn't.
+  //
+  CHECK (CorebootCapsuleAuthenticate (Image, Size) == EFI_SUCCESS);
   ProgramStatus = EFI_SUCCESS;
-  CHECK(CorebootCapsuleApply(Cancel) == EFI_SUCCESS && Programs == 5 && Frees == 3);
-  CHECK(CorebootCapsuleAuthenticate(Image, Size) == EFI_SUCCESS);
+  CHECK (CorebootCapsuleApply (Cancel) == EFI_SUCCESS && Programs == 5 && Frees == 3);
+
+  CHECK (CorebootCapsuleAuthenticate (Image, Size) == EFI_SUCCESS);
   ProgramStatus = EFI_NOT_FOUND;
-  CHECK(CorebootCapsuleApply(NULL) == EFI_NOT_FOUND && Programs == 6 && Frees == 4);
-  free(Image);
-  puts("Capsule client: response framing, staged lifetime, block iteration, progress failure and errors passed");
+  CHECK (CorebootCapsuleApply (NULL) == EFI_NOT_FOUND && Programs == 6 && Frees == 4);
+
+  free (Image);
+  puts ("Capsule client test passed");
   return 0;
 }

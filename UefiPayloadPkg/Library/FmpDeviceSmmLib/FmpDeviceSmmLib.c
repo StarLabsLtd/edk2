@@ -1561,6 +1561,7 @@ FmpDeviceSetImageWithStatus (
     }
     return Status;
   }
+
   BlockCount         = 0;
   Block              = 0;
   ReadBuffer         = NULL;

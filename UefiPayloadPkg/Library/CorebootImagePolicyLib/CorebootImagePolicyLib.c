@@ -5,14 +5,13 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 #include <PiDxe.h>
-#include <Guid/EventGroup.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/SecurityManagementLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Protocol/CorebootAssMailbox.h>
 #include <Protocol/FirmwareVolume2.h>
-#include <Protocol/MmCommunication2.h>
 
 STATIC BOOLEAN mClosed;
 
@@ -83,27 +82,19 @@ AuthorizeImage (
   IN BOOLEAN                        BootPolicy
   )
 {
-  EFI_MM_COMMUNICATION2_PROTOCOL *Communication;
-  UINT8                         Buffer[OFFSET_OF (EFI_MM_COMMUNICATE_HEADER, Data) + 1];
-  EFI_MM_COMMUNICATE_HEADER      *Header;
-  UINTN                         Size;
-  EFI_STATUS                    Status;
+  COREBOOT_ASS_MAILBOX_PROTOCOL  *Ass;
+  EFI_STATUS                     Status;
 
   if (mClosed || FirmwareImage (File, FileBuffer, FileSize)) {
     return EFI_SUCCESS;
   }
 
-  Status = gBS->LocateProtocol (&gEfiMmCommunication2ProtocolGuid, NULL, (VOID **)&Communication);
+  Status = gBS->LocateProtocol (&gCorebootAssMailboxProtocolGuid, NULL, (VOID **)&Ass);
   if (EFI_ERROR (Status)) {
     return EFI_ACCESS_DENIED;
   }
 
-  ZeroMem (Buffer, sizeof (Buffer));
-  Header = (VOID *)Buffer;
-  CopyGuid (&Header->HeaderGuid, &gEfiEventReadyToBootGuid);
-  Header->MessageLength = 1;
-  Size = sizeof (Buffer);
-  Status = Communication->Communicate (Communication, Buffer, Buffer, &Size);
+  Status = Ass->ReadyToBoot ();
   if (EFI_ERROR (Status)) {
     return EFI_ACCESS_DENIED;
   }
