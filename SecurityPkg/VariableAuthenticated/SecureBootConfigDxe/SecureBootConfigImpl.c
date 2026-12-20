@@ -17,6 +17,11 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Library/SecureBootVariableLib.h>
 #include <Library/SecureBootVariableProvisionLib.h>
 
+//
+// coreboot's ASS creates this when it serves the default keys from flash.
+//
+#define ASS_CUSTOM_KEYS_NAME  L"CustomKeys"
+
 EFI_STATUS
 FormatHelpInfo (
   IN     SECUREBOOT_CONFIG_PRIVATE_DATA  *PrivateData,
@@ -3356,9 +3361,38 @@ IsKeyVariableCustom (
 }
 
 /**
+  Read the variable that coreboot's ASS keeps while it serves the default keys
+  from flash: 0 while they are in use, 1 once the keys are stored variables.
+
+  @param[out] CustomKeys  The value.
+
+  @retval EFI_SUCCESS    The value was read.
+  @retval EFI_NOT_FOUND  The keys are ordinary variables.
+  @retval others         The variable could not be read.
+
+**/
+STATIC
+EFI_STATUS
+GetAssCustomKeys (
+  OUT UINT8  *CustomKeys
+  )
+{
+  UINTN  Size;
+
+  Size = sizeof (*CustomKeys);
+  return gRT->GetVariable (
+                ASS_CUSTOM_KEYS_NAME,
+                &gEfiCustomModeEnableGuid,
+                NULL,
+                &Size,
+                CustomKeys
+                );
+}
+
+/**
   Determine whether the enrolled Secure Boot keys differ from platform defaults.
 
-  @param[out] Determined  TRUE only when all required default references exist.
+  @param[out] Determined  FALSE when a required default, or the variable that ASS keeps, could not be read.
 
   @retval TRUE   At least one live key differs from its default.
   @retval FALSE  All keys match, or not all defaults were available.
@@ -3370,9 +3404,17 @@ SecureBootKeysAreCustom (
   OUT BOOLEAN  *Determined
   )
 {
-  BOOLEAN  Custom;
-  BOOLEAN  Available;
-  BOOLEAN  AllAvailable;
+  EFI_STATUS  Status;
+  BOOLEAN     Custom;
+  BOOLEAN     Available;
+  BOOLEAN     AllAvailable;
+  UINT8       CustomKeys;
+
+  Status = GetAssCustomKeys (&CustomKeys);
+  if (Status != EFI_NOT_FOUND) {
+    *Determined = !EFI_ERROR (Status);
+    return *Determined && (CustomKeys != 0);
+  }
 
   Custom       = FALSE;
   AllAvailable = TRUE;
@@ -4542,10 +4584,30 @@ KeyEnrollReset (
   UINT8       *SecureBootEnable;
   UINTN       SecureBootEnableSize;
   BOOLEAN     SecureBootWasEnabled;
+  UINT8       CustomKeys;
 
   Status               = EFI_SUCCESS;
   SecureBootEnable     = NULL;
   SecureBootWasEnabled = FALSE;
+
+  //
+  // ASS goes back to its default keys itself, and deletes the stored ones.
+  //
+  Status = GetAssCustomKeys (&CustomKeys);
+  if (EFI_ERROR (Status) && (Status != EFI_NOT_FOUND)) {
+    return Status;
+  }
+
+  if (!EFI_ERROR (Status)) {
+    CustomKeys = 0;
+    return gRT->SetVariable (
+                  ASS_CUSTOM_KEYS_NAME,
+                  &gEfiCustomModeEnableGuid,
+                  EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS,
+                  sizeof (CustomKeys),
+                  &CustomKeys
+                  );
+  }
 
   //
   // Preserve current Secure Boot enable/disable policy.
