@@ -27,6 +27,11 @@
 
 #include "EnrollDefaultKeys.h"
 
+//
+// coreboot's ASS creates this when it serves the default keys from flash.
+//
+#define ASS_CUSTOM_KEYS_NAME  L"CustomKeys"
+
 /**
    Enroll a set of certificates in a global variable, overwriting it.
 
@@ -728,9 +733,41 @@ EnrollDefaultKeys (
   UINTN KekMicrosoftUefi2023Size;
   UINT8 *PkMicrosoftOem2023 = 0;
   UINTN PkMicrosoftOem2023Size;
+  UINT8 CustomKeys;
+  UINTN CustomKeysSize;
 
   Status = gBS->LocateProtocol (&gEfiVariableWriteArchProtocolGuid, NULL, (VOID **)&Protocol);
   if (EFI_ERROR (Status)) {
+    return;
+  }
+
+  CustomKeysSize = sizeof (CustomKeys);
+  Status = gRT->GetVariable (ASS_CUSTOM_KEYS_NAME, &gEfiCustomModeEnableGuid, NULL,
+                  &CustomKeysSize, &CustomKeys);
+  if (!EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_INFO, "EnrollDefaultKeys: ASS serves the default keys\n"));
+    //
+    // Without SecureBootEnable, Secure Boot is on whatever the default is.
+    //
+    if ((CustomKeys == 0) &&
+        (GetExact (EFI_SECURE_BOOT_ENABLE_NAME, &gEfiSecureBootEnableDisableGuid,
+           &Settings.SecureBootEnable, sizeof Settings.SecureBootEnable, FALSE) == EFI_NOT_FOUND)) {
+      Settings.SecureBootEnable = FixedPcdGetBool (PcdDefaultSecureBootEnable) ?
+                                  SECURE_BOOT_ENABLE : SECURE_BOOT_DISABLE;
+      Status = gRT->SetVariable (EFI_SECURE_BOOT_ENABLE_NAME, &gEfiSecureBootEnableDisableGuid,
+               EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS,
+               sizeof Settings.SecureBootEnable, &Settings.SecureBootEnable);
+      if (EFI_ERROR (Status)) {
+        DEBUG ((DEBUG_ERROR, "EnrollDefaultKeys: SetVariable(\"%s\", %g): %r\n", EFI_SECURE_BOOT_ENABLE_NAME,
+          &gEfiSecureBootEnableDisableGuid, Status));
+      }
+    }
+
+    return;
+  }
+
+  if (Status != EFI_NOT_FOUND) {
+    DEBUG ((DEBUG_ERROR, "EnrollDefaultKeys: GetVariable(\"%s\"): %r\n", ASS_CUSTOM_KEYS_NAME, Status));
     return;
   }
 
