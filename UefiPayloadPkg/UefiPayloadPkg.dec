@@ -170,6 +170,10 @@ gUefiPayloadPkgTokenSpaceGuid.PcdCbmemTimestamps|FALSE|BOOLEAN|0x00000036
 ## Platforms which require the FADT-advertised reset value can override this.
 gUefiPayloadPkgTokenSpaceGuid.PcdUseFullCf9ResetSequence|TRUE|BOOLEAN|0x0000003C
 
+## The platform's EC runs Merlin. After a capsule updates the EC region, ask it
+## to mirror the new image.
+gUefiPayloadPkgTokenSpaceGuid.PcdMerlinEc|FALSE|BOOLEAN|0x0000003D
+
 [PcdsFixedAtBuild]
 ## If PcdPayloadFbHiDpiWideAspectCapSupport is enabled and the physical
 ## framebuffer is wider than the configured aspect ratio, the alternate setup GOP

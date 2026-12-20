@@ -28,10 +28,13 @@
 #include <Library/DebugLib.h>
 #include <Library/FmpDeviceLib.h>
 #include <Library/HobLib.h>
+#include <Library/IoLib.h>
 #include <Library/MemoryAllocationLib.h>
+#include <Library/ResetSystemLib.h>
 #include <Library/SmmStoreLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
+#include <Protocol/PlatformSpecificResetHandler.h>
 #include <Coreboot.h>
 
 #include "FmpDeviceSmmFlashRetry.h"
@@ -41,6 +44,189 @@
 
 
 #define SMMSTORE_FLASH_RETRY_STALL_US   500
+
+#define MERLIN_EC_SIZE              0x20000
+#define MERLIN_EC_ID_OFFSET         0xFF04
+#define MERLIN_EC_ID_SIZE           8
+#define MERLIN_EC_COMMAND_PORT      0x66
+#define MERLIN_EC_DATA_PORT         0x62
+#define MERLIN_EC_INPUT_FULL        BIT1
+#define MERLIN_EC_OUTPUT_FULL       BIT0
+#define MERLIN_EC_MIRROR_COMMAND    0xAB
+#define MERLIN_EC_MIRROR_ACCEPTED   1
+#define MERLIN_EC_POLL_US           100
+#define MERLIN_EC_TIMEOUT_US        (100 * 1000)
+
+STATIC CONST CHAR8  mMerlinEcRegionName[REGION_MANIFEST_NAME_LEN] = "EC";
+
+STATIC EDKII_PLATFORM_SPECIFIC_RESET_HANDLER_PROTOCOL  *mMerlinEcResetHandler;
+STATIC BOOLEAN                                         mMerlinEcMirrorPending;
+STATIC UINT8                                           mMerlinEcImageId[MERLIN_EC_ID_SIZE];
+
+/**
+  Wait for the Merlin EC input and output buffer bits to match the requested state.
+**/
+STATIC
+BOOLEAN
+WaitForMerlinEc (
+  IN UINT8  BufferStatus
+  )
+{
+  UINTN  Elapsed;
+
+  for (Elapsed = 0; Elapsed < MERLIN_EC_TIMEOUT_US; Elapsed += MERLIN_EC_POLL_US) {
+    if ((IoRead8 (MERLIN_EC_COMMAND_PORT) &
+         (MERLIN_EC_INPUT_FULL | MERLIN_EC_OUTPUT_FULL)) == BufferStatus)
+    {
+      return TRUE;
+    }
+
+    gBS->Stall (MERLIN_EC_POLL_US);
+  }
+
+  return FALSE;
+}
+
+/**
+  Send the staged image ID to the Merlin EC.
+
+  @retval TRUE   The EC accepted the mirror request.
+  @retval FALSE  The EC timed out or refused the request.
+**/
+STATIC
+BOOLEAN
+RequestMerlinEcMirror (
+  VOID
+  )
+{
+  UINTN  Index;
+
+  //
+  // Require an empty output buffer before sending any bytes so an earlier
+  // EC response cannot be mistaken for acceptance of this request.
+  //
+  if (!WaitForMerlinEc (0)) {
+    return FALSE;
+  }
+
+  IoWrite8 (MERLIN_EC_COMMAND_PORT, MERLIN_EC_MIRROR_COMMAND);
+  for (Index = 0; Index < sizeof (mMerlinEcImageId); Index++) {
+    if (!WaitForMerlinEc (0)) {
+      return FALSE;
+    }
+
+    IoWrite8 (MERLIN_EC_DATA_PORT, mMerlinEcImageId[Index]);
+  }
+
+  return WaitForMerlinEc (MERLIN_EC_OUTPUT_FULL) &&
+         (IoRead8 (MERLIN_EC_DATA_PORT) == MERLIN_EC_MIRROR_ACCEPTED);
+}
+
+/**
+  Request mirroring at the final cold reset, after reset notifications.
+**/
+STATIC
+VOID
+EFIAPI
+MerlinEcMirrorOnReset (
+  IN EFI_RESET_TYPE  ResetType,
+  IN EFI_STATUS      ResetStatus,
+  IN UINTN           DataSize,
+  IN VOID            *ResetData OPTIONAL
+  )
+{
+  if ((ResetType != EfiResetCold) || !mMerlinEcMirrorPending) {
+    return;
+  }
+
+  mMerlinEcMirrorPending = FALSE;
+
+  if (!RequestMerlinEcMirror ()) {
+    DEBUG ((DEBUG_ERROR, "%a(): Merlin did not accept the mirror request\n", __func__));
+    return;
+  }
+
+#if defined (MDE_CPU_IA32) || defined (MDE_CPU_X64)
+  // Preserve the capsule cache flush performed by the cold reset path.
+  AsmWbinvd ();
+#endif
+  ResetShutdown ();
+}
+
+/**
+  If the applied image updated a Merlin EC region, keep its ID until FMP and
+  capsule status reporting completes.
+**/
+STATIC
+VOID
+ArmMerlinEcMirror (
+  IN CONST VOID  *Image,
+  IN UINTN       ImageSize
+  )
+{
+  EDKII_PLATFORM_SPECIFIC_RESET_HANDLER_PROTOCOL  *ResetHandler;
+  CONST REGION_MANIFEST_ENTRY                     *Entries;
+  CONST FMAP_HEADER                               *Fmap;
+  UINTN                                           EntryCount;
+  UINTN                                           Index;
+  UINTN                                           BaseImageSize;
+  UINTN                                           Offset;
+  UINTN                                           Size;
+  EFI_STATUS                                      Status;
+
+  if (!FeaturePcdGet (PcdMerlinEc)) {
+    return;
+  }
+
+  Status = FmpDeviceLocateRegionManifest (Image, ImageSize, &EntryCount, &Entries, &BaseImageSize);
+  if (EFI_ERROR (Status)) {
+    return;
+  }
+
+  for (Index = 0; Index < EntryCount; Index++) {
+    if (CompareMem (Entries[Index].RegionName, mMerlinEcRegionName, sizeof (mMerlinEcRegionName)) == 0) {
+      break;
+    }
+  }
+
+  if ((Index == EntryCount) || EFI_ERROR (FmpLocateFmap (Image, BaseImageSize, &Offset, &Size))) {
+    return;
+  }
+
+  Fmap   = (CONST FMAP_HEADER *)((CONST UINT8 *)Image + Offset);
+  Status = FmpFindFmapRegion (
+             Fmap,
+             (CONST FMAP_AREA *)(Fmap + 1),
+             Fmap->AreaCount,
+             mMerlinEcRegionName,
+             &Offset,
+             &Size
+             );
+  if (EFI_ERROR (Status) || (Size != MERLIN_EC_SIZE) ||
+      (Offset > BaseImageSize) || (Size > (BaseImageSize - Offset)))
+  {
+    return;
+  }
+
+  if (mMerlinEcResetHandler == NULL) {
+    Status = gBS->LocateProtocol (
+                    &gEdkiiPlatformSpecificResetHandlerProtocolGuid,
+                    NULL,
+                    (VOID **)&ResetHandler
+                    );
+    if (EFI_ERROR (Status) ||
+        EFI_ERROR (ResetHandler->RegisterResetNotify (ResetHandler, MerlinEcMirrorOnReset)))
+    {
+      DEBUG ((DEBUG_ERROR, "%a(): cannot register the Merlin mirror request\n", __func__));
+      return;
+    }
+
+    mMerlinEcResetHandler = ResetHandler;
+  }
+
+  CopyMem (mMerlinEcImageId, (CONST UINT8 *)Image + Offset + MERLIN_EC_ID_OFFSET, sizeof (mMerlinEcImageId));
+  mMerlinEcMirrorPending = TRUE;
+}
 
 /**
   Delay between flash operation attempts.
@@ -1554,10 +1740,17 @@ FmpDeviceSetImageWithStatus (
   UINTN                        VariableStoreSize;
 
   *LastAttemptStatus = LAST_ATTEMPT_STATUS_ERROR_UNSUCCESSFUL;
+
+  //
+  // A later flash transaction could replace part of the previous EC image.
+  //
+  mMerlinEcMirrorPending = FALSE;
+
   if (CorebootCapsuleIsProtected ()) {
     Status = CorebootCapsuleApply (Progress);
     if (!EFI_ERROR (Status)) {
       *LastAttemptStatus = LAST_ATTEMPT_STATUS_SUCCESS;
+      ArmMerlinEcMirror (Image, ImageSize);
     }
     return Status;
   }
@@ -2101,6 +2294,8 @@ FmpDeviceSetImageWithStatus (
            );
   }
 
+  ArmMerlinEcMirror (Image, ImageSize);
+
   return EFI_SUCCESS;
 
 InvalidImage:
@@ -2201,5 +2396,25 @@ FmpDeviceSmmLibConstructor (
   )
 {
   SmmStoreLibInitialize ();
+  return EFI_SUCCESS;
+}
+
+/**
+  Unregister the reset handler if the FMP driver is unloaded.
+**/
+EFI_STATUS
+EFIAPI
+FmpDeviceSmmLibDestructor (
+  IN EFI_HANDLE        ImageHandle,
+  IN EFI_SYSTEM_TABLE  *SystemTable
+  )
+{
+  if (mMerlinEcResetHandler != NULL) {
+    return mMerlinEcResetHandler->UnregisterResetNotify (
+                                    mMerlinEcResetHandler,
+                                    MerlinEcMirrorOnReset
+                                    );
+  }
+
   return EFI_SUCCESS;
 }
