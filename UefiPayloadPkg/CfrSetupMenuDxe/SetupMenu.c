@@ -13,6 +13,7 @@
 #include <Guid/VariableFormat.h>
 
 EDKII_VARIABLE_POLICY_PROTOCOL  *mVariablePolicy = NULL;
+COREBOOT_ASS_MAILBOX_PROTOCOL   *mAssMailbox     = NULL;
 
 /**
   This function installs the HII form.
@@ -31,6 +32,8 @@ CfrSetupMenuEntryPoint (
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_WARN, "CFR: Unable to lock variables!\n"));
   }
+
+  gBS->LocateProtocol (&gCorebootAssMailboxProtocolGuid, NULL, (VOID **)&mAssMailbox);
 
   //
   // Install Device Path and Config Access protocols to driver handle

@@ -18,6 +18,7 @@
   Include
 
 [LibraryClasses]
+  CorebootCapsuleLib|Include/Library/CorebootCapsuleLib.h
   PayloadEntryHelperLib|Include/Library/PayloadEntryHelperLib.h
   CbMemLib|Include/Library/CbMemLib.h
   SmmStoreGeometryLib|Include/Library/SmmStoreGeometryLib.h
@@ -84,6 +85,8 @@
   gUplReadyToPayloadPpiGuid = { 0x67c8dfb1, 0x61f4, 0x439c, { 0x84, 0x4e, 0x2b, 0xdf, 0xf1, 0x07, 0xad, 0x51 }}
 
 [Protocols]
+  ## Include/Protocol/CorebootAssMailbox.h
+  gCorebootAssMailboxProtocolGuid = { 0x6a93b22a, 0x2607, 0x4933, { 0xb7, 0xb0, 0x53, 0x5c, 0x08, 0xb1, 0xb6, 0x3a } }
 
 ################################################################################
 #

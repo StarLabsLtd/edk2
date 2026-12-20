@@ -20,6 +20,7 @@
 **/
 
 #include <PiDxe.h>
+#include <Library/CorebootCapsuleLib.h>
 #include <Guid/FirmwareInfoGuid.h>
 #include <Guid/SystemResourceTable.h>
 #include <Library/BaseLib.h>
@@ -1744,6 +1745,15 @@ FmpDeviceSetImageWithStatus (
   // A later flash transaction could replace part of the previous EC image.
   //
   mMerlinEcMirrorPending = FALSE;
+
+  if (CorebootCapsuleIsProtected ()) {
+    Status = CorebootCapsuleApply (Progress);
+    if (!EFI_ERROR (Status)) {
+      *LastAttemptStatus = LAST_ATTEMPT_STATUS_SUCCESS;
+      ArmMerlinEcMirror (Image, ImageSize);
+    }
+    return Status;
+  }
 
   BlockCount         = 0;
   Block              = 0;

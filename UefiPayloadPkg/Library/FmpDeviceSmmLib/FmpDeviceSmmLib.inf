@@ -32,6 +32,7 @@
   FmpDeviceSmmUpdatePolicy.h
 
 [LibraryClasses]
+  CorebootCapsuleLib
   BaseLib
   BaseMemoryLib
   DebugLib
