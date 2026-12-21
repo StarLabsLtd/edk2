@@ -1,4 +1,6 @@
 ## @file
+#  Without ASS, leave updates to the FMP driver's own flash path.
+#
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 ##
 [Defines]

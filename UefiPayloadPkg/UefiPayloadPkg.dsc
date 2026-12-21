@@ -784,7 +784,8 @@
 ################################################################################
 [PcdsFeatureFlag]
 !if $(ASS) == TRUE
-  gEfiMdeModulePkgTokenSpaceGuid.PcdEnableVariableRuntimeCache|TRUE
+  # ASS does not keep a copy of the store outside SMRAM.
+  gEfiMdeModulePkgTokenSpaceGuid.PcdEnableVariableRuntimeCache|FALSE
 !endif
   gEfiMdeModulePkgTokenSpaceGuid.PcdConOutGopSupport|TRUE
   gUefiPayloadPkgTokenSpaceGuid.PcdPayloadFbHiDpiWideAspectCapSupport|$(PAYLOAD_FB_HIDPI_WIDE_ASPECT_CAP_SUPPORT)
@@ -1454,7 +1455,6 @@
 !elseif $(VARIABLE_SUPPORT) == "SPI"
 !if $(ASS) == TRUE
   UefiPayloadPkg/CorebootMmCommunicationDxe/CorebootMmCommunicationDxe.inf
-  UefiPayloadPkg/CorebootMmEventDxe/CorebootMmEventDxe.inf
 !else
   MdeModulePkg/Universal/Variable/RuntimeDxe/VariableSmm.inf {
     <LibraryClasses>

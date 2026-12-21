@@ -17,6 +17,11 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Library/SecureBootVariableLib.h>
 #include <Library/SecureBootVariableProvisionLib.h>
 
+//
+// coreboot's ASS creates this when it serves the default keys from flash.
+//
+#define ASS_CUSTOM_KEYS_NAME  L"CustomKeys"
+
 EFI_STATUS
 FormatHelpInfo (
   IN     SECUREBOOT_CONFIG_PRIVATE_DATA  *PrivateData,
@@ -3356,6 +3361,36 @@ IsKeyVariableCustom (
 }
 
 /**
+  Read the variable that coreboot's ASS keeps while it serves the default keys
+  from flash: 0 while they are in use, 1 once the keys are stored variables.
+
+  @param[out] CustomKeys  The value.
+
+  @retval TRUE   ASS serves the default keys.
+  @retval FALSE  The keys are ordinary variables.
+
+**/
+STATIC
+BOOLEAN
+GetAssCustomKeys (
+  OUT UINT8  *CustomKeys
+  )
+{
+  UINTN  Size;
+
+  Size = sizeof (*CustomKeys);
+  return !EFI_ERROR (
+            gRT->GetVariable (
+                   ASS_CUSTOM_KEYS_NAME,
+                   &gEfiCustomModeEnableGuid,
+                   NULL,
+                   &Size,
+                   CustomKeys
+                   )
+            );
+}
+
+/**
   Determine whether the enrolled Secure Boot keys differ from platform defaults.
 
   @param[out] Determined  TRUE only when all required default references exist.
@@ -3373,6 +3408,12 @@ SecureBootKeysAreCustom (
   BOOLEAN  Custom;
   BOOLEAN  Available;
   BOOLEAN  AllAvailable;
+  UINT8    CustomKeys;
+
+  if (GetAssCustomKeys (&CustomKeys)) {
+    *Determined = TRUE;
+    return CustomKeys != 0;
+  }
 
   Custom       = FALSE;
   AllAvailable = TRUE;
@@ -4542,10 +4583,25 @@ KeyEnrollReset (
   UINT8       *SecureBootEnable;
   UINTN       SecureBootEnableSize;
   BOOLEAN     SecureBootWasEnabled;
+  UINT8       CustomKeys;
 
   Status               = EFI_SUCCESS;
   SecureBootEnable     = NULL;
   SecureBootWasEnabled = FALSE;
+
+  //
+  // ASS goes back to its default keys itself, and deletes the stored ones.
+  //
+  if (GetAssCustomKeys (&CustomKeys)) {
+    CustomKeys = 0;
+    return gRT->SetVariable (
+                  ASS_CUSTOM_KEYS_NAME,
+                  &gEfiCustomModeEnableGuid,
+                  EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS,
+                  sizeof (CustomKeys),
+                  &CustomKeys
+                  );
+  }
 
   //
   // Preserve current Secure Boot enable/disable policy.

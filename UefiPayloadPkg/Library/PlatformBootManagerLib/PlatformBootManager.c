@@ -1211,7 +1211,7 @@ PlatformConnectNvmeForS3 (
   UINT8                ClassCode[3];
   EFI_STATUS           Status;
 
-  // Only the fixed-MM composition seals enrollment at external image admission.
+  // Only a build with ASS seals enrollment at external image admission.
   Status = gBS->LocateProtocol (&gEfiMmCommunication2ProtocolGuid, NULL, &Communication);
   if (EFI_ERROR (Status)) {
     return;
