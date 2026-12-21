@@ -385,6 +385,8 @@ ProvisionKeyDefaults (
   UINTN       DbMicrosoftWin2011Size;
   UINT8       *DbMicrosoftWinuefi2023;
   UINTN       DbMicrosoftWinuefi2023Size;
+  UINT8       *DbMicrosoftOptionRom2023;
+  UINTN       DbMicrosoftOptionRom2023Size;
   UINT8       *DbxMicrosoftBaseline;
   UINTN       DbxMicrosoftBaselineSize;
   UINT8       *DbxMicrosoftUpdate;
@@ -393,8 +395,6 @@ ProvisionKeyDefaults (
   UINTN       KekMicrosoft2011Size;
   UINT8       *KekMicrosoft2023;
   UINTN       KekMicrosoft2023Size;
-  UINT8       *KekMicrosoftUefi2023;
-  UINTN       KekMicrosoftUefi2023Size;
   UINT8       *PkMicrosoftOem2023;
   UINTN       PkMicrosoftOem2023Size;
 
@@ -403,11 +403,11 @@ ProvisionKeyDefaults (
   DbMicrosoftUefi2023      = NULL;
   DbMicrosoftWin2011       = NULL;
   DbMicrosoftWinuefi2023   = NULL;
+  DbMicrosoftOptionRom2023 = NULL;
   DbxMicrosoftBaseline     = NULL;
   DbxMicrosoftUpdate       = NULL;
   KekMicrosoft2011         = NULL;
   KekMicrosoft2023         = NULL;
-  KekMicrosoftUefi2023     = NULL;
   PkMicrosoftOem2023       = NULL;
 
   Status = GetSectionFromAnyFv (&gMicrosoftPkOem2023Guid, EFI_SECTION_RAW, 0, (VOID **)&PkMicrosoftOem2023, &PkMicrosoftOem2023Size);
@@ -428,7 +428,6 @@ ProvisionKeyDefaults (
 
   Status  = GetSectionFromAnyFv (&gMicrosoftKek2011Guid, EFI_SECTION_RAW, 0, (VOID **)&KekMicrosoft2011, &KekMicrosoft2011Size);
   Status |= GetSectionFromAnyFv (&gMicrosoftKek2023Guid, EFI_SECTION_RAW, 0, (VOID **)&KekMicrosoft2023, &KekMicrosoft2023Size);
-  Status |= GetSectionFromAnyFv (&gMicrosoftKekUefi2023Guid, EFI_SECTION_RAW, 0, (VOID **)&KekMicrosoftUefi2023, &KekMicrosoftUefi2023Size);
   if (!EFI_ERROR (Status)) {
     ProvisionSigListDefault (
       EFI_KEK_DEFAULT_VARIABLE_NAME,
@@ -438,9 +437,6 @@ ProvisionKeyDefaults (
       &gMicrosoftVendorGuid,
       KekMicrosoft2023,
       KekMicrosoft2023Size,
-      &gMicrosoftVendorGuid,
-      KekMicrosoftUefi2023,
-      KekMicrosoftUefi2023Size,
       &gMicrosoftVendorGuid,
       NULL
       );
@@ -454,15 +450,12 @@ ProvisionKeyDefaults (
     FreePool (KekMicrosoft2023);
   }
 
-  if (KekMicrosoftUefi2023 != NULL) {
-    FreePool (KekMicrosoftUefi2023);
-  }
-
   Status  = GetSectionFromAnyFv (&gValeDbGuid, EFI_SECTION_RAW, 0, (VOID **)&DbVale, &DbValeSize);
   Status |= GetSectionFromAnyFv (&gMicrosoftDbUefi2011Guid, EFI_SECTION_RAW, 0, (VOID **)&DbMicrosoftUefi2011, &DbMicrosoftUefi2011Size);
   Status |= GetSectionFromAnyFv (&gMicrosoftDbUefi2023Guid, EFI_SECTION_RAW, 0, (VOID **)&DbMicrosoftUefi2023, &DbMicrosoftUefi2023Size);
   Status |= GetSectionFromAnyFv (&gMicrosoftDbWin2011Guid, EFI_SECTION_RAW, 0, (VOID **)&DbMicrosoftWin2011, &DbMicrosoftWin2011Size);
   Status |= GetSectionFromAnyFv (&gMicrosoftDbWinUefi2023Guid, EFI_SECTION_RAW, 0, (VOID **)&DbMicrosoftWinuefi2023, &DbMicrosoftWinuefi2023Size);
+  Status |= GetSectionFromAnyFv (&gMicrosoftDbOptionRom2023Guid, EFI_SECTION_RAW, 0, (VOID **)&DbMicrosoftOptionRom2023, &DbMicrosoftOptionRom2023Size);
   if (!EFI_ERROR (Status)) {
     ProvisionSigListDefault (
       EFI_DB_DEFAULT_VARIABLE_NAME,
@@ -481,6 +474,9 @@ ProvisionKeyDefaults (
       &gMicrosoftVendorGuid,
       DbMicrosoftWinuefi2023,
       DbMicrosoftWinuefi2023Size,
+      &gMicrosoftVendorGuid,
+      DbMicrosoftOptionRom2023,
+      DbMicrosoftOptionRom2023Size,
       &gMicrosoftVendorGuid,
       NULL
       );
@@ -504,6 +500,10 @@ ProvisionKeyDefaults (
 
   if (DbMicrosoftWinuefi2023 != NULL) {
     FreePool (DbMicrosoftWinuefi2023);
+  }
+
+  if (DbMicrosoftOptionRom2023 != NULL) {
+    FreePool (DbMicrosoftOptionRom2023);
   }
 
   Status = GetSectionFromAnyFv (&gMicrosoftDbxBaselineGuid, EFI_SECTION_RAW, 0, (VOID **)&DbxMicrosoftBaseline, &DbxMicrosoftBaselineSize);
@@ -721,6 +721,8 @@ EnrollDefaultKeys (
   UINTN DbMicrosoftWin2011Size;
   UINT8 *DbMicrosoftWinuefi2023 = 0;
   UINTN DbMicrosoftWinuefi2023Size;
+  UINT8 *DbMicrosoftOptionRom2023 = 0;
+  UINTN DbMicrosoftOptionRom2023Size;
   UINT8 *DbxMicrosoftBaseline = 0;
   UINTN DbxMicrosoftBaselineSize;
   UINT8 *DbxMicrosoftUpdate = 0;
@@ -729,8 +731,6 @@ EnrollDefaultKeys (
   UINTN KekMicrosoft2011Size;
   UINT8 *KekMicrosoft2023 = 0;
   UINTN KekMicrosoft2023Size;
-  UINT8 *KekMicrosoftUefi2023 = 0;
-  UINTN KekMicrosoftUefi2023Size;
   UINT8 *PkMicrosoftOem2023 = 0;
   UINTN PkMicrosoftOem2023Size;
   UINT8 CustomKeys;
@@ -825,6 +825,10 @@ EnrollDefaultKeys (
   if (EFI_ERROR (Status)) {
     goto FreeKeys;
   }
+  Status = GetSectionFromAnyFv(&gMicrosoftDbOptionRom2023Guid, EFI_SECTION_RAW, 0, (void **)&DbMicrosoftOptionRom2023, &DbMicrosoftOptionRom2023Size);
+  if (EFI_ERROR (Status)) {
+    goto FreeKeys;
+  }
   Status = GetSectionFromAnyFv(&gMicrosoftDbxUpdateGuid, EFI_SECTION_RAW, 0, (void **)&DbxMicrosoftUpdate, &DbxMicrosoftUpdateSize);
   if (EFI_ERROR (Status)) {
     goto FreeKeys;
@@ -834,10 +838,6 @@ EnrollDefaultKeys (
     goto FreeKeys;
   }
   Status = GetSectionFromAnyFv(&gMicrosoftKek2023Guid, EFI_SECTION_RAW, 0, (void **)&KekMicrosoft2023, &KekMicrosoft2023Size);
-  if (EFI_ERROR (Status)) {
-    goto FreeKeys;
-  }
-  Status = GetSectionFromAnyFv(&gMicrosoftKekUefi2023Guid, EFI_SECTION_RAW, 0, (void **)&KekMicrosoftUefi2023, &KekMicrosoftUefi2023Size);
   if (EFI_ERROR (Status)) {
     goto FreeKeys;
   }
@@ -882,6 +882,7 @@ EnrollDefaultKeys (
     DbMicrosoftUefi2023,    DbMicrosoftUefi2023Size,    &gMicrosoftVendorGuid,
     DbMicrosoftWin2011,     DbMicrosoftWin2011Size,     &gMicrosoftVendorGuid,
     DbMicrosoftWinuefi2023, DbMicrosoftWinuefi2023Size, &gMicrosoftVendorGuid,
+    DbMicrosoftOptionRom2023, DbMicrosoftOptionRom2023Size, &gMicrosoftVendorGuid,
     NULL);
   if (EFI_ERROR (Status)) {
     goto FreeKeys;
@@ -893,7 +894,6 @@ EnrollDefaultKeys (
     &gEfiCertX509Guid,
     KekMicrosoft2011, KekMicrosoft2011Size, &gMicrosoftVendorGuid,
     KekMicrosoft2023, KekMicrosoft2023Size, &gMicrosoftVendorGuid,
-    KekMicrosoftUefi2023, KekMicrosoftUefi2023Size, &gMicrosoftVendorGuid,
     NULL);
   if (EFI_ERROR (Status)) {
     goto FreeKeys;
@@ -931,6 +931,10 @@ FreeKeys:
     FreePool (DbMicrosoftWinuefi2023);
   }
 
+  if (DbMicrosoftOptionRom2023 != NULL) {
+    FreePool (DbMicrosoftOptionRom2023);
+  }
+
   FreePool (DbxMicrosoftBaseline);
   if (DbxMicrosoftUpdate != NULL) {
     FreePool (DbxMicrosoftUpdate);
@@ -942,10 +946,6 @@ FreeKeys:
 
   if (KekMicrosoft2023 != NULL) {
     FreePool (KekMicrosoft2023);
-  }
-
-  if (KekMicrosoftUefi2023 != NULL) {
-    FreePool (KekMicrosoftUefi2023);
   }
 
   if (PkMicrosoftOem2023 != NULL) {
