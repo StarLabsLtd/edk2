@@ -831,6 +831,10 @@
   # @Prompt Enable the UEFI variable runtime cache.
   gEfiMdeModulePkgTokenSpaceGuid.PcdEnableVariableRuntimeCache|TRUE|BOOLEAN|0x00010039
 
+  ## Stop boot if the MM variable driver cannot be notified of ExitBootServices.<BR>
+  # @Prompt Require the MM variable driver to acknowledge ExitBootServices.
+  gEfiMdeModulePkgTokenSpaceGuid.PcdVariableExitBootServicesRequired|FALSE|BOOLEAN|0x0001008e
+
   ## Indicates if the statistics about variable usage will be collected. This information is
   #  stored as a vendor configuration table into the EFI system table.
   #  Set this PCD to TRUE to use VariableInfo application in MdeModulePkg\Application directory to get

@@ -318,8 +318,8 @@ EndOfDxe (
 /**
   Send the locks that are still pending and move ASS to the next boot phase.
 
-  As in EDK2, a failure does not stop the boot. An external image still cannot
-  run before ReadyToBoot, because the image policy asks for it again.
+  A ReadyToBoot failure does not stop the boot. The image policy asks for
+  ReadyToBoot again before an external image can run.
 **/
 STATIC
 EFI_STATUS

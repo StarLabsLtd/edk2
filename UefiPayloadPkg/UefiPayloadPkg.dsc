@@ -295,6 +295,9 @@
 
 [Packages]
   UefiPayloadPkg/UserAuthPkg/UserAuthPkg.dec
+!if $(ASS) == TRUE && $(UNIVERSAL_PAYLOAD) == FALSE
+  UefiPayloadPkg/UefiPayloadPkg.dec
+!endif
 
 [LibraryClasses]
   GptLib|MdeModulePkg/Library/GptLib/GptLib.inf
@@ -786,6 +789,7 @@
 !if $(ASS) == TRUE
   # ASS does not keep a copy of the store outside SMRAM.
   gEfiMdeModulePkgTokenSpaceGuid.PcdEnableVariableRuntimeCache|FALSE
+  gEfiMdeModulePkgTokenSpaceGuid.PcdVariableExitBootServicesRequired|TRUE
 !endif
   gEfiMdeModulePkgTokenSpaceGuid.PcdConOutGopSupport|TRUE
   gUefiPayloadPkgTokenSpaceGuid.PcdPayloadFbHiDpiWideAspectCapSupport|$(PAYLOAD_FB_HIDPI_WIDE_ASPECT_CAP_SUPPORT)
@@ -1467,7 +1471,19 @@
   UefiPayloadPkg/FvbRuntimeDxe/FvbSmm.inf
   MdeModulePkg/Universal/FaultTolerantWriteDxe/FaultTolerantWriteSmm.inf
 !endif
-  MdeModulePkg/Universal/Variable/RuntimeDxe/VariableSmmRuntimeDxe.inf
+  MdeModulePkg/Universal/Variable/RuntimeDxe/VariableSmmRuntimeDxe.inf {
+!if $(ASS) == TRUE && $(UNIVERSAL_PAYLOAD) == FALSE
+    <LibraryClasses>
+      NULL|UefiPayloadPkg/Library/CbMemLib/CbMemLib.inf
+  !if $(USE_CBMEM_FOR_CONSOLE) == TRUE && $(TARGET) != DEBUG
+      # A missing CBMEM console can trigger an assertion before DXE HOB access is ready.
+      DebugPrintErrorLevelLib|MdePkg/Library/BaseDebugPrintErrorLevelLib/BaseDebugPrintErrorLevelLib.inf
+  !endif
+    <BuildOptions>
+      # Use the coreboot log for fatal handoff errors even after DXE closes the memory map.
+      *_*_*_CC_FLAGS = -D VARIABLE_EXIT_BOOT_SERVICES_CBMEM
+!endif
+  }
 !endif
 
   #

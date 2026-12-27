@@ -77,6 +77,7 @@
 
 [FeaturePcd]
   gEfiMdeModulePkgTokenSpaceGuid.PcdEnableVariableRuntimeCache             ## CONSUMES
+  gEfiMdeModulePkgTokenSpaceGuid.PcdVariableExitBootServicesRequired       ## CONSUMES
   gEfiMdeModulePkgTokenSpaceGuid.PcdVariableCollectStatistics            ## CONSUMES
 
 [Pcd]
