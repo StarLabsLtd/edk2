@@ -402,6 +402,15 @@ AccessVariable (
     return EFI_INVALID_PARAMETER;
   }
 
+  //
+  // With zero attributes, ASS uses the stored attributes to check deletion.
+  //
+  if ((Command == COREBOOT_ASS_SET_VARIABLE) && EfiAtRuntime () &&
+      (Message->Attributes != 0) && ((Message->Attributes & EFI_VARIABLE_RUNTIME_ACCESS) == 0))
+  {
+    return EFI_INVALID_PARAMETER;
+  }
+
   LockMailbox ();
   Variable = (COREBOOT_ASS_VARIABLE *)mMailbox->Data;
   CopyGuid (&Variable->Guid, &Message->Guid);
