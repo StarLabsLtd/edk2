@@ -22,3 +22,7 @@ jobs:
         run: UefiPayloadPkg/Library/CorebootImagePolicyLib/test-host.sh
       - name: Exercise strict measurement regressions
         run: UefiPayloadPkg/UefiPayloadEntry/test-host.sh
+      - name: Exercise ASS runtime SET admission
+        run: |
+          UefiPayloadPkg/CorebootMmCommunicationDxe/test-host.sh Ia32
+          UefiPayloadPkg/CorebootMmCommunicationDxe/test-host.sh X64
