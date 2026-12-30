@@ -39,13 +39,6 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Library/BaseLib.h>
 #include <Library/HobLib.h>
 
-#ifdef VARIABLE_EXIT_BOOT_SERVICES_CBMEM
-  #include <Coreboot.h>
-  #include <Library/CbMemLib.h>
-  #include <Library/DxeServicesTableLib.h>
-  #include <Library/PrintLib.h>
-#endif
-
 #include <Guid/EventGroup.h>
 #include <Guid/SmmVariableCommon.h>
 #include <Guid/VariableRuntimeCacheInfo.h>
@@ -1314,112 +1307,6 @@ Done:
   return Status;
 }
 
-#ifdef VARIABLE_EXIT_BOOT_SERVICES_CBMEM
-#define CBMC_CURSOR_MASK  (BIT28 - 1)
-#define CBMC_OVERFLOW     BIT31
-
-STATIC struct cbmem_console  *mExitConsole;
-STATIC UINT32                mExitConsoleSize;
-
-/**
-  Save the optional coreboot console while DXE services are still available.
-**/
-STATIC
-VOID
-SaveExitConsole (
-  VOID
-  )
-{
-  struct cbmem_console             *Console;
-  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Descriptor;
-  UINT32                           Size;
-  UINT32                           Capacity;
-  UINT64                           Available;
-
-  if (RETURN_ERROR (CbMemFind (CBMEM_ID_CONSOLE, (VOID **)&Console, &Size))) {
-    return;
-  }
-
-  //
-  // Legacy references omit the allocation size. Bound both forms by the
-  // reserved DRAM containing the console before reading even its header.
-  //
-  if (EFI_ERROR (gDS->GetMemorySpaceDescriptor ((UINTN)Console, &Descriptor)) ||
-      (Descriptor.GcdMemoryType != EfiGcdMemoryTypeReserved) ||
-      ((Descriptor.Attributes & (EFI_MEMORY_RP | EFI_MEMORY_RO)) != 0))
-  {
-    return;
-  }
-
-  Available = Descriptor.Length - ((UINTN)Console - Descriptor.BaseAddress);
-  Available = MIN (Available, MAX_UINTN - (UINTN)Console);
-  if (Size > Available) {
-    return;
-  }
-
-  if (Size != 0) {
-    Available = Size;
-  }
-
-  if (Available <= sizeof (*Console)) {
-    return;
-  }
-
-  Capacity = Console->size;
-  if ((Capacity == 0) || (Capacity > BIT28) || (Capacity > Available - sizeof (*Console))) {
-    return;
-  }
-
-  mExitConsole     = Console;
-  mExitConsoleSize = Capacity;
-}
-
-/**
-  Append one complete message using the coreboot console cursor and flags.
-
-  @param[in] Message  Diagnostic text.
-  @param[in] Length   Number of bytes to append.
-**/
-STATIC
-VOID
-WriteExitConsole (
-  IN CONST CHAR8  *Message,
-  IN UINTN        Length
-  )
-{
-  UINT32  Cursor;
-  UINT32  Flags;
-
-  if ((mExitConsole == NULL) || (mExitConsole->size != mExitConsoleSize) ||
-      (Length == 0) || (Length > mExitConsoleSize))
-  {
-    return;
-  }
-
-  Cursor  = mExitConsole->cursor;
-  Flags   = Cursor & ~CBMC_CURSOR_MASK;
-  Cursor &= CBMC_CURSOR_MASK;
-  if (Cursor >= mExitConsoleSize) {
-    return;
-  }
-
-  if (Length > mExitConsoleSize - Cursor) {
-    Cursor = 0;
-    Flags |= CBMC_OVERFLOW;
-  }
-
-  CopyMem (&mExitConsole->body[Cursor], Message, Length);
-  Cursor += (UINT32)Length;
-  if (Cursor == mExitConsoleSize) {
-    Cursor = 0;
-    Flags |= CBMC_OVERFLOW;
-  }
-
-  mExitConsole->cursor = Flags | Cursor;
-}
-
-#endif
-
 /**
   Report a required ExitBootServices failure and stop boot.
 
@@ -1433,18 +1320,7 @@ FatalExitBootServicesError (
   IN EFI_STATUS   Status
   )
 {
- #ifdef VARIABLE_EXIT_BOOT_SERVICES_CBMEM
-  CHAR8  Message[96];
-  UINTN  Length;
-
-  //
-  // Write directly because DebugLib may already have disabled output at exit.
-  //
-  Length = AsciiSPrint (Message, sizeof (Message), "Variable ExitBootServices %a failed: 0x%Lx\n", Operation, (UINT64)Status);
-  WriteExitConsole (Message, Length);
- #else
   DEBUG ((DEBUG_ERROR, "Variable ExitBootServices %a failed: %r\n", Operation, Status));
- #endif
   CpuDeadLoop ();
 }
 
@@ -2247,12 +2123,6 @@ VariableSmmRuntimeInitialize (
     &OnReadyToBootEvent
     );
 
- #ifdef VARIABLE_EXIT_BOOT_SERVICES_CBMEM
-  if (FeaturePcdGet (PcdVariableExitBootServicesRequired)) {
-    SaveExitConsole ();
-  }
-
- #endif
   //
   // Register the event to inform SMM variable that it is at runtime.
   //

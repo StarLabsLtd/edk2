@@ -295,9 +295,6 @@
 
 [Packages]
   UefiPayloadPkg/UserAuthPkg/UserAuthPkg.dec
-!if $(ASS) == TRUE && $(UNIVERSAL_PAYLOAD) == FALSE
-  UefiPayloadPkg/UefiPayloadPkg.dec
-!endif
 
 [LibraryClasses]
   GptLib|MdeModulePkg/Library/GptLib/GptLib.inf
@@ -1471,19 +1468,7 @@
   UefiPayloadPkg/FvbRuntimeDxe/FvbSmm.inf
   MdeModulePkg/Universal/FaultTolerantWriteDxe/FaultTolerantWriteSmm.inf
 !endif
-  MdeModulePkg/Universal/Variable/RuntimeDxe/VariableSmmRuntimeDxe.inf {
-!if $(ASS) == TRUE && $(UNIVERSAL_PAYLOAD) == FALSE
-    <LibraryClasses>
-      NULL|UefiPayloadPkg/Library/CbMemLib/CbMemLib.inf
-  !if $(USE_CBMEM_FOR_CONSOLE) == TRUE && $(TARGET) != DEBUG
-      # A missing CBMEM console can trigger an assertion before DXE HOB access is ready.
-      DebugPrintErrorLevelLib|MdePkg/Library/BaseDebugPrintErrorLevelLib/BaseDebugPrintErrorLevelLib.inf
-  !endif
-    <BuildOptions>
-      # Use the coreboot log for fatal handoff errors even after DXE closes the memory map.
-      *_*_*_CC_FLAGS = -D VARIABLE_EXIT_BOOT_SERVICES_CBMEM
-!endif
-  }
+  MdeModulePkg/Universal/Variable/RuntimeDxe/VariableSmmRuntimeDxe.inf
 !endif
 
   #
