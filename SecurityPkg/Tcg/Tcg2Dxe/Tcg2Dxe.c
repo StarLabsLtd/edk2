@@ -3133,6 +3133,53 @@ RegisterRequiredTpmNotification (
 }
 
 /**
+  Cap PCR[0-7] of active PCR banks that firmware does not measure.
+
+  An unmeasured bank would otherwise keep its reset values, and an OS could
+  extend it to match any boot.
+
+  @param[in] PcrBanks  Bitmap of the banks to cap.
+**/
+STATIC
+VOID
+CapUnmeasuredPcrBanks (
+  IN UINT32  PcrBanks
+  )
+{
+  STATIC CONST TPMI_ALG_HASH  HashAlgs[] = {
+    TPM_ALG_SHA1, TPM_ALG_SHA256, TPM_ALG_SHA384, TPM_ALG_SHA512, TPM_ALG_SM3_256
+  };
+  EFI_STATUS                  Status;
+  TPML_DIGEST_VALUES          Digests;
+  TPM_PCRINDEX                PcrIndex;
+  UINTN                       Index;
+
+  //
+  // Any value that is not the digest of a real event will do.
+  //
+  SetMem (&Digests, sizeof (Digests), 0xFF);
+  Digests.count = 0;
+  for (Index = 0; Index < ARRAY_SIZE (HashAlgs); Index++) {
+    if ((PcrBanks & Tpm2GetHashMaskFromAlgo (HashAlgs[Index])) != 0) {
+      Digests.digests[Digests.count++].hashAlg = HashAlgs[Index];
+    }
+  }
+
+  if (Digests.count == 0) {
+    return;
+  }
+
+  for (PcrIndex = 0; PcrIndex <= 7; PcrIndex++) {
+    Status = Tpm2PcrExtend (PcrIndex, &Digests);
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_ERROR, "PCR[%d] banks 0x%x not capped - %r\n", PcrIndex, PcrBanks, Status));
+    }
+
+    RequireTpmSuccess (Status);
+  }
+}
+
+/**
   The driver's entry point. It publishes EFI Tcg2 Protocol.
 
   @param[in] ImageHandle  The firmware allocated handle for the EFI image.
@@ -3233,6 +3280,8 @@ DriverEntry (
 
   mTcgDxeData.BsCap.HashAlgorithmBitmap = TpmHashAlgorithmBitmap & PcdGet32 (PcdTcg2HashAlgorithmBitmap);
   mTcgDxeData.BsCap.ActivePcrBanks      = ActivePCRBanks & PcdGet32 (PcdTcg2HashAlgorithmBitmap);
+
+  CapUnmeasuredPcrBanks (ActivePCRBanks & ~mTcgDxeData.BsCap.ActivePcrBanks);
 
   //
   // Need calculate NumberOfPCRBanks here, because HashAlgorithmBitmap might be removed by PCD.

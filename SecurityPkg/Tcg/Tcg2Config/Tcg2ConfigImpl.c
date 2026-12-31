@@ -20,6 +20,15 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 
 #define EFI_TCG2_EVENT_LOG_FORMAT_ALL  (EFI_TCG2_EVENT_LOG_FORMAT_TCG_1_2 | EFI_TCG2_EVENT_LOG_FORMAT_TCG_2)
 
+//
+// The AMD firmware TPM uses its own interface, which cannot be changed.
+//
+#ifdef AMD_FTPM_ENABLE
+#define OTHER_INTERFACE_NAME  L"AMD firmware TPM"
+#else
+#define OTHER_INTERFACE_NAME  L"Unknown"
+#endif
+
 TPM_INSTANCE_ID  mTpmInstanceId[TPM_DEVICE_MAX + 1] = TPM_INSTANCE_ID_LIST;
 
 TCG2_CONFIG_PRIVATE_DATA  *mTcg2ConfigPrivateData;
@@ -1008,7 +1017,7 @@ InstallTcg2ConfigForm (
         HiiSetString (PrivateData->HiiHandle, STRING_TOKEN (STR_TCG2_DEVICE_INTERFACE_STATE_CONTENT), L"PTP CRB", NULL);
         break;
       default:
-        HiiSetString (PrivateData->HiiHandle, STRING_TOKEN (STR_TCG2_DEVICE_INTERFACE_STATE_CONTENT), L"Unknown", NULL);
+        HiiSetString (PrivateData->HiiHandle, STRING_TOKEN (STR_TCG2_DEVICE_INTERFACE_STATE_CONTENT), OTHER_INTERFACE_NAME, NULL);
         break;
     }
 
@@ -1045,7 +1054,7 @@ InstallTcg2ConfigForm (
       default:
         Tcg2ConfigInfo.TpmDeviceInterfacePtpFifoSupported = FALSE;
         Tcg2ConfigInfo.TpmDeviceInterfacePtpCrbSupported  = FALSE;
-        HiiSetString (PrivateData->HiiHandle, STRING_TOKEN (STR_TCG2_DEVICE_INTERFACE_CAPABILITY_CONTENT), L"Unknown", NULL);
+        HiiSetString (PrivateData->HiiHandle, STRING_TOKEN (STR_TCG2_DEVICE_INTERFACE_CAPABILITY_CONTENT), OTHER_INTERFACE_NAME, NULL);
         break;
     }
   }

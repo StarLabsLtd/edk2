@@ -16,6 +16,7 @@
 #include <Library/PcdLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiDriverEntryPoint.h>
+#include <Library/UefiLib.h>
 #include <Library/Tpm2DeviceLib.h>
 #include <Protocol/AcpiSystemDescriptionTable.h>
 #include <Protocol/AcpiTable.h>
@@ -129,11 +130,15 @@ PublishTpm2AcpiTable (
   VOID
   )
 {
-  EFI_ACPI_SDT_PROTOCOL        *AcpiSdt;
-  EFI_ACPI_TABLE_PROTOCOL      *AcpiTable;
-  EFI_STATUS                   Status;
-  UEFI_PAYLOAD_TPM2_ACPI_TABLE Tpm2Table;
-  UINTN                        TableKey;
+  EFI_ACPI_SDT_PROTOCOL         *AcpiSdt;
+  EFI_ACPI_TABLE_PROTOCOL       *AcpiTable;
+  EFI_STATUS                    Status;
+  UEFI_PAYLOAD_TPM2_ACPI_TABLE  Tpm2Table;
+  UINTN                         TableKey;
+
+ #ifdef AMD_FTPM_ENABLE
+  CONST EFI_TPM2_ACPI_TABLE  *Inherited;
+ #endif
 
   Status = gBS->LocateProtocol (&gEfiAcpiSdtProtocolGuid, NULL, (VOID **)&AcpiSdt);
   if (EFI_ERROR (Status)) {
@@ -146,6 +151,19 @@ PublishTpm2AcpiTable (
   }
 
   BuildTpm2AcpiTable (&Tpm2Table);
+ #ifdef AMD_FTPM_ENABLE
+  // Keep the bootloader's reduced CRB interface when replacing its log.
+  Inherited = (CONST VOID *)EfiLocateFirstAcpiTable (EFI_ACPI_5_0_TRUSTED_COMPUTING_PLATFORM_2_TABLE_SIGNATURE);
+  if ((Inherited == NULL) || (Inherited->Header.Length < sizeof (*Inherited)) ||
+      (Inherited->StartMethod != EFI_TPM2_ACPI_TABLE_START_METHOD_ACPI))
+  {
+    return EFI_NOT_FOUND;
+  }
+
+  Tpm2Table.AddressOfControlArea = Inherited->AddressOfControlArea;
+  Tpm2Table.StartMethod          = Inherited->StartMethod;
+ #endif
+
   if ((Tpm2Table.Laml == 0) || (Tpm2Table.Lasa == 0)) {
     DEBUG ((DEBUG_ERROR, "%a: TPM2 event log address is not available\n", __func__));
     return EFI_NOT_READY;

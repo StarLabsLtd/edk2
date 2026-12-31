@@ -232,6 +232,7 @@
 
   # Security options:
   #
+  DEFINE AMD_FTPM_ENABLE                = FALSE
   DEFINE TPM_ENABLE                     = TRUE
   DEFINE TPM2_ENABLE                    = TRUE
   DEFINE TPM1_ENABLE                    = TRUE
@@ -239,6 +240,9 @@
   DEFINE TCG_STORAGE_SIMPLE_UI          = FALSE
 
 [BuildOptions]
+!if $(AMD_FTPM_ENABLE) == TRUE
+  *_*_*_CC_FLAGS                 = -D AMD_FTPM_ENABLE
+!endif
 !if $(OPAL_PASSWORD_ENABLE) == TRUE
   *_*_*_CC_FLAGS                 = -D OPAL_PASSWORD_ENABLE
 !endif
@@ -1488,7 +1492,11 @@
     <LibraryClasses>
       OpensslLib|CryptoPkg/Library/OpensslLib/OpensslLibAccel.inf
       Tpm2DeviceLib|SecurityPkg/Library/Tpm2DeviceLibRouter/Tpm2DeviceLibRouterDxe.inf
+!if $(AMD_FTPM_ENABLE) == TRUE
+      NULL|UefiPayloadPkg/Library/Tpm2DeviceLibAmdFtpm/Tpm2DeviceLibAmdFtpm.inf
+!else
       NULL|SecurityPkg/Library/Tpm2DeviceLibDTpm/Tpm2InstanceLibDTpm.inf
+!endif
       HashLib|SecurityPkg/Library/HashLibBaseCryptoRouter/HashLibBaseCryptoRouterDxe.inf
       NULL|SecurityPkg/Library/HashInstanceLibSha1/HashInstanceLibSha1.inf
       NULL|SecurityPkg/Library/HashInstanceLibSha256/HashInstanceLibSha256.inf
