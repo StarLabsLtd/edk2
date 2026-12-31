@@ -786,7 +786,6 @@
 !if $(ASS) == TRUE
   # ASS does not keep a copy of the store outside SMRAM.
   gEfiMdeModulePkgTokenSpaceGuid.PcdEnableVariableRuntimeCache|FALSE
-  gEfiMdeModulePkgTokenSpaceGuid.PcdVariableExitBootServicesRequired|TRUE
 !endif
   gEfiMdeModulePkgTokenSpaceGuid.PcdConOutGopSupport|TRUE
   gUefiPayloadPkgTokenSpaceGuid.PcdPayloadFbHiDpiWideAspectCapSupport|$(PAYLOAD_FB_HIDPI_WIDE_ASPECT_CAP_SUPPORT)
