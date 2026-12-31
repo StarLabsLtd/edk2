@@ -796,9 +796,11 @@ TestMor (
   CONST UINT8    Wrong[] = "12345679";
   CONST UINT8    One     = 1;
   CONST UINT8    Two     = 2;
+  CONST UINT8    Three   = 3;
 
   StartRuntime ();
   assert (Set (3, Mor, NV_BS_RT, &One, 1) == EFI_SUCCESS);
+  assert (Set (3, Mor, NV_BS_RT, &Two, 1) == EFI_ACCESS_DENIED);
   assert (Set (3, Mor, NV_BS_RT, Key, 2) == EFI_INVALID_PARAMETER);
   assert (Set (4, Lock, 0, NULL, 0) == EFI_WRITE_PROTECTED);
   assert (Set (4, Lock, NV_BS_RT, &Two, 1) == EFI_INVALID_PARAMETER);
@@ -806,7 +808,7 @@ TestMor (
   assert (Set (3, Mor, NV_BS_RT, &One, 1) == EFI_ACCESS_DENIED);
   assert (Set (4, Lock, NV_BS_RT, &One, 1) == EFI_ACCESS_DENIED);
   assert (Set (4, Lock, NV_BS_RT, Key, 8) == EFI_SUCCESS);
-  assert (Set (3, Mor, NV_BS_RT, &Two, 1) == EFI_SUCCESS);
+  assert (Set (3, Mor, NV_BS_RT, &Three, 1) == EFI_SUCCESS);
   assert (Set (4, Lock, NV_BS_RT, Key, 8) == EFI_SUCCESS);
   assert (Set (4, Lock, NV_BS_RT, Wrong, 8) == EFI_ACCESS_DENIED);
   assert (Set (4, Lock, NV_BS_RT, Key, 8) == EFI_ACCESS_DENIED);

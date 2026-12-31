@@ -763,13 +763,16 @@ SetMorLock (
 }
 
 /**
-  Check a change of the memory overwrite request.
+  Check a change of the memory overwrite request. The next boot cannot know
+  whether the request was locked, so coreboot accepts only a request to
+  overwrite the memory. Refuse any other value here, not after a restart.
 **/
 STATIC
 EFI_STATUS
 CheckMor (
-  IN UINT32  Attributes,
-  IN UINTN   DataSize
+  IN UINT32      Attributes,
+  IN CONST VOID  *Data,
+  IN UINTN       DataSize
   )
 {
   COREBOOT_ASS_VARIABLE  *Lock;
@@ -785,6 +788,10 @@ CheckMor (
 
   if ((Attributes != NV_BS_RT) || (DataSize != 1)) {
     return EFI_INVALID_PARAMETER;
+  }
+
+  if ((*(CONST UINT8 *)Data & BIT0) == 0) {
+    return EFI_ACCESS_DENIED;
   }
 
   return (Lock->Name[Lock->NameSize] == MorUnlocked) ? EFI_SUCCESS : EFI_ACCESS_DENIED;
@@ -849,7 +856,7 @@ RuntimeStoreSet (
   if (CompareGuid (Guid, &gEfiMemoryOverwriteControlDataGuid) &&
       (StrCmp (Name, MEMORY_OVERWRITE_REQUEST_VARIABLE_NAME) == 0))
   {
-    Status = CheckMor (Attributes, DataSize);
+    Status = CheckMor (Attributes, Data, DataSize);
   } else {
     Status = VarCheckLibSetVariableCheck (
                (CHAR16 *)Name,
