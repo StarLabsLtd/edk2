@@ -32,7 +32,10 @@
 
 #include <Guid/VarCheckPolicyMmi.h>
 
+#include "RuntimeStore.h"
+
 #define CB_TAG_EFI_VARIABLE_SERVICE  0x004c
+#define CB_TAG_EFI_VARIABLE_WINDOW   0x004d
 
 #define SMI_TRIES  8
 
@@ -48,6 +51,20 @@ struct cb_efi_variable_service {
 
 STATIC_ASSERT (OFFSET_OF (struct cb_efi_variable_service, mailbox) == 12, "Coreboot table ABI");
 STATIC_ASSERT (sizeof (struct cb_efi_variable_service) == 24, "Coreboot table ABI");
+
+//
+// The flash window that takes changes at runtime. coreboot leaves this out if
+// the rest of the flash is not locked.
+//
+struct cb_efi_variable_window {
+  UINT32    tag;
+  UINT32    size;
+  UINT64    spi_bar;
+  UINT32    offset;
+  UINT32    window_size;
+} __attribute__ ((packed));
+
+STATIC_ASSERT (sizeof (struct cb_efi_variable_window) == 24, "Coreboot table ABI");
 
 STATIC COREBOOT_ASS_MAILBOX  *mMailbox;
 STATIC UINT8                 mApmCommand;
@@ -65,6 +82,13 @@ STATIC LIST_ENTRY  mEndOfDxeLocks    = INITIALIZE_LIST_HEAD_VARIABLE (mEndOfDxeL
 STATIC LIST_ENTRY  mReadyToBootLocks = INITIALIZE_LIST_HEAD_VARIABLE (mReadyToBootLocks);
 STATIC BOOLEAN     mEndOfDxe;
 STATIC BOOLEAN     mReadyToBoot;
+
+//
+// ASS has closed, and this driver answers from its own copy of the variables.
+//
+STATIC BOOLEAN  mRuntimeStore;
+STATIC BOOLEAN  mRuntimePhase;
+STATIC BOOLEAN  mPendingLocksAdded;
 
 /**
   Raise the SMI and wait for the handler to change EAX.
@@ -211,6 +235,7 @@ LockVariable (
   )
 {
   COREBOOT_ASS_POLICY  Policy;
+  EFI_STATUS           Status;
 
   if (NameSize > MAX_UINT16) {
     return EFI_INVALID_PARAMETER;
@@ -220,7 +245,12 @@ LockVariable (
   Policy.NameSize = (UINT16)NameSize;
   Policy.Lock     = COREBOOT_ASS_POLICY_LOCK_NOW;
   Policy.Unused   = 0;
-  return AssCall (COREBOOT_ASS_ADD_POLICY, &Policy, sizeof (Policy), Name, NameSize);
+  Status          = AssCall (COREBOOT_ASS_ADD_POLICY, &Policy, sizeof (Policy), Name, NameSize);
+  if (!EFI_ERROR (Status)) {
+    RuntimeStoreAddLock (Guid, Name, (UINT16)NameSize);
+  }
+
+  return Status;
 }
 
 /**
@@ -312,6 +342,7 @@ EndOfDxe (
   )
 {
   mEndOfDxe = TRUE;
+  RuntimeStoreEndOfDxe ();
   SendLocks (&mEndOfDxeLocks);
 }
 
@@ -351,7 +382,146 @@ ReadyToBoot (
   VOID
   )
 {
+  RuntimeStoreReadyToBoot ();
   return SetPhase (COREBOOT_ASS_PHASE_READY_TO_BOOT);
+}
+
+/**
+  Copy every variable from ASS to the runtime store.
+
+  @retval EFI_SUCCESS  The runtime store has all variables.
+  @retval Others       It does not.
+**/
+STATIC
+EFI_STATUS
+CopyVariables (
+  VOID
+  )
+{
+  COREBOOT_ASS_NEXT_NAME  *Next;
+  COREBOOT_ASS_VARIABLE   *Variable;
+  EFI_STATUS              Status;
+  UINT32                  NameSize;
+  UINT32                  ResponseSize;
+
+  RuntimeStoreClear ();
+  Next     = (COREBOOT_ASS_NEXT_NAME *)mMailbox->Data;
+  Variable = (COREBOOT_ASS_VARIABLE *)mMailbox->Data;
+  NameSize = sizeof (CHAR16);
+  ZeroMem (Next, sizeof (*Next) + NameSize);
+
+  while (TRUE) {
+    Next->NameSize = COREBOOT_ASS_MAX_VARIABLE;
+    Status         = SendRequest (COREBOOT_ASS_GET_NEXT_NAME, sizeof (*Next) + NameSize, &ResponseSize);
+    if (EFI_ERROR (Status)) {
+      return (Status == EFI_NOT_FOUND) ? EFI_SUCCESS : Status;
+    }
+
+    NameSize = Next->NameSize;
+    if ((NameSize > COREBOOT_ASS_MAX_VARIABLE) || (ResponseSize != sizeof (*Next) + NameSize)) {
+      return EFI_DEVICE_ERROR;
+    }
+
+    CopyMem (Variable->Name, Next->Name, NameSize);
+    Variable->Attributes = 0;
+    Variable->NameSize   = NameSize;
+    Variable->DataSize   = COREBOOT_ASS_MAX_VARIABLE;
+    Status               = SendRequest (COREBOOT_ASS_GET_VARIABLE, sizeof (*Variable) + NameSize, &ResponseSize);
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
+
+    if ((Variable->NameSize != NameSize) || (Variable->DataSize > COREBOOT_ASS_MAX_VARIABLE - NameSize) ||
+        (ResponseSize != sizeof (*Variable) + NameSize + Variable->DataSize))
+    {
+      return EFI_DEVICE_ERROR;
+    }
+
+    Status = RuntimeStoreAdd (Variable);
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
+
+    CopyMem (Next->Name, Variable->Name, NameSize);
+  }
+}
+
+/**
+  Give the runtime store the locks that are still in a list.
+
+  @param[in] Locks  List of locks.
+**/
+STATIC
+VOID
+AddPendingLocks (
+  IN LIST_ENTRY  *Locks
+  )
+{
+  PENDING_LOCK  *Lock;
+  LIST_ENTRY    *Link;
+
+  BASE_LIST_FOR_EACH (Link, Locks) {
+    Lock = BASE_CR (Link, PENDING_LOCK, Link);
+    RuntimeStoreAddLock (&Lock->Guid, Lock->Name, (UINT16)Lock->NameSize);
+  }
+}
+
+/**
+  Enter the runtime phase and, if possible, take the variables over from ASS.
+
+  ASS hides boot-only variables in the runtime phase, so copy them before it.
+**/
+STATIC
+EFI_STATUS
+ExitBootServices (
+  VOID
+  )
+{
+  EFI_STATUS  Status;
+  EFI_STATUS  CopyStatus;
+  UINT32      Phase;
+
+  if (mRuntimePhase) {
+    return EFI_SUCCESS;
+  }
+
+  //
+  // Hold the locks that ASS refused too. Their callers were told that they are
+  // held.
+  //
+  if (!mPendingLocksAdded) {
+    AddPendingLocks (&mEndOfDxeLocks);
+    AddPendingLocks (&mReadyToBootLocks);
+    mPendingLocksAdded = TRUE;
+  }
+
+  LockMailbox ();
+  CopyStatus = CopyVariables ();
+  UnlockMailbox ();
+
+  Status = SetPhase (COREBOOT_ASS_PHASE_RUNTIME);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  mRuntimePhase = TRUE;
+
+  //
+  // The window can be used only now: ASS locks the flash controller when it
+  // enters the runtime phase.
+  //
+  if (!EFI_ERROR (CopyStatus) && !RuntimeStoreUsable ()) {
+    CopyStatus = EFI_UNSUPPORTED;
+  }
+
+  if (!EFI_ERROR (CopyStatus)) {
+    Phase         = COREBOOT_ASS_PHASE_CLOSED;
+    CopyStatus    = AssCall (COREBOOT_ASS_SET_PHASE, &Phase, sizeof (Phase), NULL, 0);
+    mRuntimeStore = !EFI_ERROR (CopyStatus);
+  }
+
+  DEBUG ((DEBUG_INFO, "ASS: runtime variables without SMM: %r\n", CopyStatus));
+  return EFI_SUCCESS;
 }
 
 /**
@@ -402,6 +572,32 @@ AccessVariable (
     return EFI_INVALID_PARAMETER;
   }
 
+  if (mRuntimeStore) {
+    LockMailbox ();
+    if (Command == COREBOOT_ASS_SET_VARIABLE) {
+      Status = RuntimeStoreSet (
+                 &Message->Guid,
+                 Message->Name,
+                 Message->NameSize,
+                 Message->Attributes,
+                 (UINT8 *)Message->Name + Message->NameSize,
+                 Message->DataSize
+                 );
+    } else {
+      Status = RuntimeStoreGet (
+                 &Message->Guid,
+                 Message->Name,
+                 Message->NameSize,
+                 &Message->Attributes,
+                 &Message->DataSize,
+                 (UINT8 *)Message->Name + Message->NameSize
+                 );
+    }
+
+    UnlockMailbox ();
+    return Status;
+  }
+
   //
   // With zero attributes, ASS uses the stored attributes to check deletion.
   //
@@ -425,6 +621,15 @@ AccessVariable (
 
   CopyMem (Variable->Name, Message->Name, Size);
   Status = SendRequest (Command, sizeof (*Variable) + Size, &ResponseSize);
+  if ((Command == COREBOOT_ASS_SET_VARIABLE) && !EFI_ERROR (Status)) {
+    RuntimeStoreSetMorKey (
+      &Message->Guid,
+      Message->Name,
+      (UINT8 *)Message->Name + Message->NameSize,
+      Message->DataSize
+      );
+  }
+
   if ((Command == COREBOOT_ASS_SET_VARIABLE) ||
       (EFI_ERROR (Status) && (Status != EFI_BUFFER_TOO_SMALL)))
   {
@@ -492,6 +697,14 @@ GetNextVariableName (
     return EFI_INVALID_PARAMETER;
   }
 
+  if (mRuntimeStore) {
+    LockMailbox ();
+    Message->NameSize = MIN (Message->NameSize, Room);
+    Status            = RuntimeStoreGetNext (&Message->Guid, Message->Name, &Message->NameSize);
+    UnlockMailbox ();
+    return Status;
+  }
+
   LockMailbox ();
   Next = (COREBOOT_ASS_NEXT_NAME *)mMailbox->Data;
   CopyGuid (&Next->Guid, &Message->Guid);
@@ -540,6 +753,15 @@ QueryVariableInfo (
 {
   COREBOOT_ASS_QUERY  Query;
   EFI_STATUS          Status;
+
+  if (mRuntimeStore) {
+    return RuntimeStoreQuery (
+             Message->Attributes,
+             &Message->MaximumVariableStorageSize,
+             &Message->RemainingVariableStorageSize,
+             &Message->MaximumVariableSize
+             );
+  }
 
   ZeroMem (&Query, sizeof (Query));
   Query.Attributes = Message->Attributes;
@@ -591,7 +813,7 @@ VariableMessage (
       return ReadyToBoot ();
 
     case SMM_VARIABLE_FUNCTION_EXIT_BOOT_SERVICE:
-      return SetPhase (COREBOOT_ASS_PHASE_RUNTIME);
+      return ExitBootServices ();
 
     case SMM_VARIABLE_FUNCTION_LOCK_VARIABLE:
       Lock = (VOID *)Header->Data;
@@ -768,6 +990,7 @@ VirtualAddressChange (
   IN VOID       *Context
   )
 {
+  RuntimeStoreConvertPointers ();
   EfiConvertPointer (0, (VOID **)&mMailbox);
   EfiConvertPointer (0, (VOID **)&mMmCommunication2.Communicate);
 }
@@ -780,12 +1003,14 @@ CorebootMmCommunicationEntryPoint (
   )
 {
   struct cb_efi_variable_service                *Service;
+  struct cb_efi_variable_window                 *Window;
   EFI_GCD_MEMORY_SPACE_DESCRIPTOR               Descriptor;
   SMM_VARIABLE_COMMUNICATE_QUERY_VARIABLE_INFO  Info;
   EFI_STATUS                                    Status;
   EFI_HANDLE                                    Handle;
   EFI_EVENT                                     EndOfDxeEvent;
   UINT64                                        Attributes;
+  UINT64                                        Capacity;
 
   Service = FindCbTag (CB_TAG_EFI_VARIABLE_SERVICE);
   if ((Service == NULL) || (Service->size != sizeof (*Service)) ||
@@ -848,6 +1073,24 @@ CorebootMmCommunicationEntryPoint (
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "ASS: variable service is unavailable: %r\n", Status));
     return Status;
+  }
+
+  //
+  // Without the window, or room for the variables, ASS serves them at runtime.
+  //
+  Window = FindCbTag (CB_TAG_EFI_VARIABLE_WINDOW);
+  if ((Window != NULL) && (Window->size == sizeof (*Window)) && (Window->spi_bar <= MAX_UINT32)) {
+    Capacity        = Info.MaximumVariableStorageSize + Window->window_size;
+    Info.Attributes = EFI_VARIABLE_BOOTSERVICE_ACCESS;
+    Status          = QueryVariableInfo (&Info);
+    if (!EFI_ERROR (Status)) {
+      Capacity += Info.MaximumVariableStorageSize;
+      Status    = RuntimeStoreInit ((UINTN)Window->spi_bar, Window->offset, Window->window_size, (UINTN)Capacity);
+    }
+
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_ERROR, "ASS: runtime variables need SMM: %r\n", Status));
+    }
   }
 
   //

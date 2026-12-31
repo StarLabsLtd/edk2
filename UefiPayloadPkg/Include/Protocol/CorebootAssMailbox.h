@@ -27,6 +27,7 @@
 
 #define COREBOOT_ASS_PHASE_READY_TO_BOOT  1
 #define COREBOOT_ASS_PHASE_RUNTIME        2
+#define COREBOOT_ASS_PHASE_CLOSED         3  ///< ASS refuses all requests until reset.
 
 #define COREBOOT_ASS_POLICY_LOCK_NOW  1
 
