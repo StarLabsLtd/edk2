@@ -1,5 +1,5 @@
 /** @file
-  The mailbox of coreboot's Authorised SMM Service (ASS), and the boot-time
+  The mailbox of coreboot's Authorised Store Service (ASS), and the boot-time
   protocol for payload code that needs more of it than the variable services.
 
   The structures match src/commonlib/bsd/include/commonlib/bsd/ass_mailbox.h in

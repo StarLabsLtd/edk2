@@ -1,7 +1,7 @@
 /** @file
   Answer the variable driver's MM messages from coreboot's ASS mailbox.
 
-  coreboot's Authorised SMM Service (ASS) owns the variable store. It takes one
+  coreboot's Authorised Store Service (ASS) owns the variable store. It takes one
   request at a time from a mailbox in reserved memory and knows nothing about
   the MM communication structures, so each message is translated here.
 

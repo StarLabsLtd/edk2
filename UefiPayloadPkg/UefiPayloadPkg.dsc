@@ -36,7 +36,7 @@
   DEFINE SIO_BUS_ENABLE               = FALSE
   DEFINE SECURITY_STUB_ENABLE         = TRUE
   DEFINE SMM_SUPPORT                  = FALSE
-  # Authorised SMM Service, owned by coreboot.
+  # Authorised Store Service, owned by coreboot.
   DEFINE ASS                          = FALSE
 
 !if $(ASS) == TRUE
