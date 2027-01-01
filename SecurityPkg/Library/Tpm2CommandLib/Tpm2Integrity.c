@@ -720,6 +720,13 @@ Tpm2PcrAllocateBanks (
   DEBUG ((DEBUG_INFO, "SizeNeeded        - %08x\n", SizeNeeded));
   DEBUG ((DEBUG_INFO, "SizeAvailable     - %08x\n", SizeAvailable));
 
+  //
+  // The command succeeds even if the TPM turns the allocation down.
+  //
+  if (AllocationSuccess != YES) {
+    Status = EFI_DEVICE_ERROR;
+  }
+
 Done:
   ZeroMem (&LocalAuthSession.hmac, sizeof (LocalAuthSession.hmac));
   return Status;
