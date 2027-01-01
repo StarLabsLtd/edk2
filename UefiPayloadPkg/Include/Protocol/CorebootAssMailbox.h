@@ -1,5 +1,5 @@
 /** @file
-  The mailbox of coreboot's Authorised SMM Service (ASS), and the boot-time
+  The mailbox of coreboot's Authorised Store Service (ASS), and the boot-time
   protocol for payload code that needs more of it than the variable services.
 
   The structures match src/commonlib/bsd/include/commonlib/bsd/ass_mailbox.h in
@@ -27,6 +27,7 @@
 
 #define COREBOOT_ASS_PHASE_READY_TO_BOOT  1
 #define COREBOOT_ASS_PHASE_RUNTIME        2
+#define COREBOOT_ASS_PHASE_CLOSED         3  ///< ASS refuses all requests until reset.
 
 #define COREBOOT_ASS_POLICY_LOCK_NOW  1
 

@@ -36,7 +36,7 @@
   DEFINE SIO_BUS_ENABLE               = FALSE
   DEFINE SECURITY_STUB_ENABLE         = TRUE
   DEFINE SMM_SUPPORT                  = FALSE
-  # Authorised SMM Service, owned by coreboot.
+  # Authorised Store Service, owned by coreboot.
   DEFINE ASS                          = FALSE
 
 !if $(ASS) == TRUE
@@ -1454,7 +1454,10 @@
   }
 !elseif $(VARIABLE_SUPPORT) == "SPI"
 !if $(ASS) == TRUE
-  UefiPayloadPkg/CorebootMmCommunicationDxe/CorebootMmCommunicationDxe.inf
+  UefiPayloadPkg/CorebootMmCommunicationDxe/CorebootMmCommunicationDxe.inf {
+    <LibraryClasses>
+      NULL|MdeModulePkg/Library/VarCheckUefiLib/VarCheckUefiLib.inf
+  }
 !else
   MdeModulePkg/Universal/Variable/RuntimeDxe/VariableSmm.inf {
     <LibraryClasses>

@@ -1308,12 +1308,27 @@ Done:
 }
 
 /**
-  Exit Boot Services Event notification handler.
+  Report a required ExitBootServices failure and stop boot.
 
-  Notify SMM variable driver about the event.
+  @param[in] Operation  The operation that failed.
+  @param[in] Status     The error status of the operation.
+**/
+STATIC
+VOID
+FatalExitBootServicesError (
+  IN CONST CHAR8  *Operation,
+  IN EFI_STATUS   Status
+  )
+{
+  DEBUG ((DEBUG_ERROR, "Variable ExitBootServices %a failed: %r\n", Operation, Status));
+  CpuDeadLoop ();
+}
+
+/**
+  Notify the SMM variable driver of ExitBootServices or LegacyBoot.
 
   @param[in]  Event     Event whose notification function is being invoked.
-  @param[in]  Context   Pointer to the notification function's context.
+  @param[in]  Context   ExitBootServices group GUID, or NULL for LegacyBoot.
 
 **/
 VOID
@@ -1323,16 +1338,22 @@ OnExitBootServices (
   IN      VOID       *Context
   )
 {
-  //
-  // Init the communicate buffer. The buffer data size is:
-  // SMM_COMMUNICATE_HEADER_SIZE + SMM_VARIABLE_COMMUNICATE_HEADER_SIZE.
-  //
-  InitCommunicateBuffer (NULL, 0, SMM_VARIABLE_FUNCTION_EXIT_BOOT_SERVICE);
+  EFI_STATUS  Status;
 
-  //
-  // Send data to SMM.
-  //
-  SendCommunicateBuffer (0);
+  Status = EFI_NOT_READY;
+  if (mVariableBuffer != NULL) {
+    Status = InitCommunicateBuffer (NULL, 0, SMM_VARIABLE_FUNCTION_EXIT_BOOT_SERVICE);
+  }
+
+  if (!EFI_ERROR (Status)) {
+    Status = SendCommunicateBuffer (0);
+  }
+
+  if (FeaturePcdGet (PcdVariableExitBootServicesRequired) &&
+      (Context == &gEfiEventExitBootServicesGuid) && EFI_ERROR (Status))
+  {
+    FatalExitBootServicesError ("notification", Status);
+  }
 }
 
 /**
@@ -2073,10 +2094,11 @@ VariableSmmRuntimeInitialize (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
-  VOID       *SmmVariableRegistration;
-  EFI_EVENT  OnReadyToBootEvent;
-  EFI_EVENT  ExitBootServiceEvent;
-  EFI_EVENT  LegacyBootEvent;
+  EFI_STATUS  Status;
+  VOID        *SmmVariableRegistration;
+  EFI_EVENT   OnReadyToBootEvent;
+  EFI_EVENT   ExitBootServiceEvent;
+  EFI_EVENT   LegacyBootEvent;
 
   EfiInitializeLock (&mVariableServicesLock, TPL_NOTIFY);
 
@@ -2104,14 +2126,17 @@ VariableSmmRuntimeInitialize (
   //
   // Register the event to inform SMM variable that it is at runtime.
   //
-  gBS->CreateEventEx (
-         EVT_NOTIFY_SIGNAL,
-         TPL_NOTIFY,
-         OnExitBootServices,
-         NULL,
-         &gEfiEventExitBootServicesGuid,
-         &ExitBootServiceEvent
-         );
+  Status = gBS->CreateEventEx (
+                  EVT_NOTIFY_SIGNAL,
+                  TPL_NOTIFY,
+                  OnExitBootServices,
+                  &gEfiEventExitBootServicesGuid,
+                  &gEfiEventExitBootServicesGuid,
+                  &ExitBootServiceEvent
+                  );
+  if (FeaturePcdGet (PcdVariableExitBootServicesRequired) && EFI_ERROR (Status)) {
+    FatalExitBootServicesError ("registration", Status);
+  }
 
   //
   // Register the event to inform SMM variable that it is at runtime for legacy boot.

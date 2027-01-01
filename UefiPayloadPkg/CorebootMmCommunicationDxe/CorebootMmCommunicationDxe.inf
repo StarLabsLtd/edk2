@@ -15,6 +15,8 @@
 
 [Sources]
   CorebootMmCommunicationDxe.c
+  RuntimeStore.c
+  RuntimeStore.h
 
 [Sources.IA32]
   Ia32/TriggerSmi.nasm
@@ -25,6 +27,7 @@
 [Packages]
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
+  SecurityPkg/SecurityPkg.dec
   UefiPayloadPkg/UefiPayloadPkg.dec
 
 [LibraryClasses]
@@ -33,15 +36,23 @@
   BlParseLib
   DebugLib
   DxeServicesTableLib
+  IoLib
   MemoryAllocationLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
   UefiLib
   UefiRuntimeLib
+  VarCheckLib
 
 [Guids]
+  gEfiCustomModeEnableGuid
   gEfiEndOfDxeEventGroupGuid
   gEfiEventVirtualAddressChangeGuid
+  gEfiGlobalVariableGuid
+  gEfiImageSecurityDatabaseGuid
+  gEfiMemoryOverwriteControlDataGuid
+  gEfiMemoryOverwriteRequestControlLockGuid
+  gEfiSecureBootEnableDisableGuid
   gSmmVariableWriteGuid
   gVarCheckPolicyLibMmiHandlerGuid
 
