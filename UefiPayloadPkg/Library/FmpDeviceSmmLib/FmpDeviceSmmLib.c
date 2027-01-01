@@ -45,9 +45,6 @@
 
 #define SMMSTORE_FLASH_RETRY_STALL_US   500
 
-#define MERLIN_EC_SIZE              0x20000
-#define MERLIN_EC_ID_OFFSET         0xFF04
-#define MERLIN_EC_ID_SIZE           8
 #define MERLIN_EC_COMMAND_PORT      0x66
 #define MERLIN_EC_DATA_PORT         0x62
 #define MERLIN_EC_INPUT_FULL        BIT1
@@ -61,7 +58,6 @@ STATIC CONST CHAR8  mMerlinEcRegionName[REGION_MANIFEST_NAME_LEN] = "EC";
 
 STATIC EDKII_PLATFORM_SPECIFIC_RESET_HANDLER_PROTOCOL  *mMerlinEcResetHandler;
 STATIC BOOLEAN                                         mMerlinEcMirrorPending;
-STATIC UINT8                                           mMerlinEcImageId[MERLIN_EC_ID_SIZE];
 
 /**
   Wait for the Merlin EC input and output buffer bits to match the requested state.
@@ -88,7 +84,7 @@ WaitForMerlinEc (
 }
 
 /**
-  Send the staged image ID to the Merlin EC.
+  Ask the Merlin EC to mirror the staged image.
 
   @retval TRUE   The EC accepted the mirror request.
   @retval FALSE  The EC timed out or refused the request.
@@ -99,10 +95,8 @@ RequestMerlinEcMirror (
   VOID
   )
 {
-  UINTN  Index;
-
   //
-  // Require an empty output buffer before sending any bytes so an earlier
+  // Require an empty output buffer before sending the command so an earlier
   // EC response cannot be mistaken for acceptance of this request.
   //
   if (!WaitForMerlinEc (0)) {
@@ -110,13 +104,6 @@ RequestMerlinEcMirror (
   }
 
   IoWrite8 (MERLIN_EC_COMMAND_PORT, MERLIN_EC_MIRROR_COMMAND);
-  for (Index = 0; Index < sizeof (mMerlinEcImageId); Index++) {
-    if (!WaitForMerlinEc (0)) {
-      return FALSE;
-    }
-
-    IoWrite8 (MERLIN_EC_DATA_PORT, mMerlinEcImageId[Index]);
-  }
 
   return WaitForMerlinEc (MERLIN_EC_OUTPUT_FULL) &&
          (IoRead8 (MERLIN_EC_DATA_PORT) == MERLIN_EC_MIRROR_ACCEPTED);
@@ -154,8 +141,8 @@ MerlinEcMirrorOnReset (
 }
 
 /**
-  If the applied image updated a Merlin EC region, keep its ID until FMP and
-  capsule status reporting completes.
+  If the applied image updated a Merlin EC region, request the mirror once FMP
+  and capsule status reporting completes.
 **/
 STATIC
 VOID
@@ -166,12 +153,9 @@ ArmMerlinEcMirror (
 {
   EDKII_PLATFORM_SPECIFIC_RESET_HANDLER_PROTOCOL  *ResetHandler;
   CONST REGION_MANIFEST_ENTRY                     *Entries;
-  CONST FMAP_HEADER                               *Fmap;
   UINTN                                           EntryCount;
   UINTN                                           Index;
   UINTN                                           BaseImageSize;
-  UINTN                                           Offset;
-  UINTN                                           Size;
   EFI_STATUS                                      Status;
 
   if (!FeaturePcdGet (PcdMerlinEc)) {
@@ -189,22 +173,7 @@ ArmMerlinEcMirror (
     }
   }
 
-  if ((Index == EntryCount) || EFI_ERROR (FmpLocateFmap (Image, BaseImageSize, &Offset, &Size))) {
-    return;
-  }
-
-  Fmap   = (CONST FMAP_HEADER *)((CONST UINT8 *)Image + Offset);
-  Status = FmpFindFmapRegion (
-             Fmap,
-             (CONST FMAP_AREA *)(Fmap + 1),
-             Fmap->AreaCount,
-             mMerlinEcRegionName,
-             &Offset,
-             &Size
-             );
-  if (EFI_ERROR (Status) || (Size != MERLIN_EC_SIZE) ||
-      (Offset > BaseImageSize) || (Size > (BaseImageSize - Offset)))
-  {
+  if (Index == EntryCount) {
     return;
   }
 
@@ -224,7 +193,6 @@ ArmMerlinEcMirror (
     mMerlinEcResetHandler = ResetHandler;
   }
 
-  CopyMem (mMerlinEcImageId, (CONST UINT8 *)Image + Offset + MERLIN_EC_ID_OFFSET, sizeof (mMerlinEcImageId));
   mMerlinEcMirrorPending = TRUE;
 }
 
