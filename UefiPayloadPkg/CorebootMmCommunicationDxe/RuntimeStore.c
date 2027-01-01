@@ -893,7 +893,7 @@ RuntimeStoreSet (
   Delete = (Attributes == 0) || ((DataSize == 0) && !Append);
   if (Old == NULL) {
     if (Delete) {
-      return EFI_NOT_FOUND;
+      return mWindowReady ? EFI_NOT_FOUND : EFI_DEVICE_ERROR;
     }
 
     if (Attributes != NV_BS_RT) {
@@ -945,7 +945,10 @@ RuntimeStoreSet (
     CopyMem (New->Name + NameSize + Kept, Data, DataSize);
   }
 
-  if ((Old != NULL) && (VariableSize (Old) == Size) && (CompareMem (Old, New, Size) == 0)) {
+  //
+  // After a failed write the flash may hold another value than this copy.
+  //
+  if (mWindowReady && (Old != NULL) && (VariableSize (Old) == Size) && (CompareMem (Old, New, Size) == 0)) {
     return EFI_SUCCESS;
   }
 

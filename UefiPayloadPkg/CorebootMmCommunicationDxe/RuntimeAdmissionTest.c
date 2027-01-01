@@ -847,6 +847,10 @@ TestFaults (
   assert (Set (9, L"Second", NV_BS_RT, Data, sizeof (Data)) == EFI_WRITE_PROTECTED);
   assert (Holds (L"Second", &Old, 1) && (Recorded (0) == NULL));
 
+  // Nobody knows what the next boot will find, so nothing counts as done.
+  assert (Set (9, L"Second", NV_BS_RT, &Old, 1) == EFI_WRITE_PROTECTED);
+  assert (Set (9, L"Missing", 0, NULL, 0) == EFI_DEVICE_ERROR);
+
   // Power that fails after any write leaves all of the change or none of it.
   for (Writes = 1; ; Writes++) {
     StartRuntime ();
